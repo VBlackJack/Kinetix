@@ -31,17 +31,13 @@ use audio::{
     SoundBank,
 };
 use dev::{push_sector_digit, resolve_sector, step_level, DevState, ProgressGuard};
-use effects::{
-    draw_additive_fx, draw_popups, error_popup, format_score_popup, push_library_toast, rand_in,
-    FloatingPopup, LightningArc, Particle, Shockwave,
-};
+use effects::{Effects, EventContext};
 #[cfg(not(target_arch = "wasm32"))]
 use input::set_native_cursor_grab;
 use input::{
     is_end_status, logical_touches, pointer_drives_paddle, touch_deck_layout, EndScreenGate,
     NativeGrabState, PaintGate, RestartConfirm, TouchDeckState,
 };
-use kinetix_app::frame_budget::take_budget;
 use kinetix_app::library::{
     load_library, read_stored_library, reload_library_if_unloaded, save_library,
 };
@@ -49,7 +45,7 @@ use kinetix_app::menu::{draw_menu, Menu, MenuAction};
 use kinetix_app::persistence::{load_progress, load_settings, save_settings, Settings};
 use kinetix_app::play_source::PlaySource;
 use kinetix_app::satisfaction::{level_names, satisfaction_levels as combined_satisfaction_levels};
-use kinetix_core::config::{GameConfig, LevelPack, RenderStyle, ThemeRegistry};
+use kinetix_core::config::{GameConfig, LevelPack, ThemeRegistry};
 use kinetix_core::i18n::{I18nCatalog, Language};
 use kinetix_core::level_code::LevelCodeError;
 use kinetix_core::physics::{
@@ -65,8 +61,8 @@ use render::hud::{draw_dev_panel, draw_hud, HudContext};
 use render::touch::{draw_touch_overlay, TouchOverlayContext};
 use render::{
     arena_viewport_for_screen, backdrop_camera_target, backdrop_rect_for_layout,
-    current_arena_pointer, in_game_letterbox, prewarm_font, rgba, screen_to_arena, BONUS_COLOR,
-    LETTERBOX_COLOR, MALUS_COLOR,
+    current_arena_pointer, in_game_letterbox, prewarm_font, screen_to_arena, LETTERBOX_COLOR,
+    MALUS_COLOR,
 };
 use resume::{mask_restart_confirm, resume_mask_for, MenuPlay};
 use session::{
@@ -81,7 +77,7 @@ use title::{
     read_menu_input, MenuModelCache, MenuModelKey, MenuModelSource, WheelPager,
 };
 use tuning::*;
-use vfx::{additive_material, cap_oldest, nebula_material, DebrisShard, Starfield, WarpGrid};
+use vfx::{additive_material, nebula_material, Starfield, WarpGrid};
 
 const RAW_GAME_CONFIG: &str = include_str!("../../../assets/config/game_config.json");
 const RAW_THEMES: &str = include_str!("../../../assets/config/themes.json");
@@ -302,7 +298,7 @@ async fn main() {
         STARFIELD_BASE_COUNT,
         STARFIELD_EXTENT_FACTOR,
     );
-    let mut warp_grid = WarpGrid::new(
+    let warp_grid = WarpGrid::new(
         config.arena.wall_side,
         config.arena.wall_top,
         config.arena.width - config.arena.wall_side,
@@ -352,14 +348,7 @@ async fn main() {
     let mut pause_menu_open = false;
 
     let mut events: Vec<GameEvent> = Vec::with_capacity(MAX_EVENTS);
-    let mut particles: Vec<Particle> = Vec::with_capacity(MAX_PARTICLES);
-    let mut shards: Vec<DebrisShard> = Vec::with_capacity(MAX_SHARDS);
-    let mut shockwaves: Vec<Shockwave> = Vec::with_capacity(MAX_SHOCKWAVES);
-    let mut arcs: Vec<LightningArc> = Vec::with_capacity(MAX_ARCS);
-    let mut popups: Vec<FloatingPopup> = Vec::with_capacity(MAX_POPUPS);
-    let mut screen_shake: f32 = 0.0;
-    let mut chromatic_pulse: f32 = 0.0;
-    let mut hit_stop_timer: f32 = 0.0;
+    let mut effects = Effects::new(warp_grid);
 
     let mut last_lock_wanted = false;
     let mut last_resume_mask: Option<u32> = None;
@@ -387,14 +376,7 @@ async fn main() {
             break;
         }
         let raw_dt = get_frame_time().min(MAX_FRAME_DT);
-        if hit_stop_timer > 0.0 {
-            hit_stop_timer = (hit_stop_timer - raw_dt).max(0.0);
-        }
-        let dt = if hit_stop_timer > 0.0 {
-            raw_dt * HIT_STOP_TIME_SCALE
-        } else {
-            raw_dt
-        };
+        let dt = effects.advance_hit_stop(raw_dt);
 
         let i18n = match lang {
             Language::En => &catalog_en,
@@ -430,15 +412,9 @@ async fn main() {
         }
         if is_key_pressed(KeyCode::F4) {
             if editor_would_end_run(screen, session.source, world.status) {
-                popups.push(FloatingPopup {
-                    x: POPUP_X,
-                    y: POPUP_Y,
-                    text: i18n.t("editor.run_in_progress").to_string(),
-                    life: POPUP_LIFE_SEC,
-                    color: rgba(MALUS_COLOR),
-                });
+                effects.push_toast(i18n.t("editor.run_in_progress"), MALUS_COLOR);
             } else if let Some(err) = toggle_editor(&mut screen, &mut session, &mut world) {
-                popups.push(error_popup(i18n, &err));
+                effects.push_error(i18n, &err);
             }
         }
         if is_key_pressed(KeyCode::Tab) {
@@ -470,9 +446,7 @@ async fn main() {
         if is_key_pressed(KeyCode::F6) {
             reduce_motion = !reduce_motion;
             if reduce_motion {
-                screen_shake = 0.0;
-                chromatic_pulse = 0.0;
-                hit_stop_timer = 0.0;
+                effects.clear_motion();
             }
             persist_audio_settings(&sfx, reduce_motion);
         }
@@ -488,13 +462,7 @@ async fn main() {
             } else {
                 "dev.toast.off"
             };
-            popups.push(FloatingPopup {
-                x: POPUP_X,
-                y: POPUP_Y,
-                text: i18n.t(toast_key).to_string(),
-                life: POPUP_LIFE_SEC,
-                color: rgba(theme.text_accent),
-            });
+            effects.push_toast(i18n.t(toast_key), theme.text_accent);
         }
         let mut dev_enter_consumed = false;
         let mut dev_esc_consumed = false;
@@ -779,7 +747,7 @@ async fn main() {
                                         menu.open_home(arena_pointer);
                                         screen = AppScreen::InGame;
                                     }
-                                    Err(err) => popups.push(error_popup(i18n, &err)),
+                                    Err(err) => effects.push_error(i18n, &err),
                                 }
                             }
                         }
@@ -791,7 +759,7 @@ async fn main() {
                                 Ok(_) => LibraryOutcome::SaveFailed,
                                 Err(_) => LibraryOutcome::Missing,
                             };
-                            push_library_toast(&mut popups, i18n, theme, &outcome);
+                            effects.push_library_toast(i18n, theme, &outcome);
                         }
                         MenuAction::OpenEditor => {
                             reload_library_if_unloaded(&mut library);
@@ -877,13 +845,7 @@ async fn main() {
                     } else {
                         ("editor.export_failed", MALUS_COLOR)
                     };
-                    popups.push(FloatingPopup {
-                        x: POPUP_X,
-                        y: POPUP_Y,
-                        text: i18n.t(key).to_string(),
-                        life: POPUP_LIFE_SEC,
-                        color: rgba(color),
-                    });
+                    effects.push_toast(i18n.t(key), color);
                 }
                 if is_key_pressed(KeyCode::S) {
                     let loaded = library.refresh_from(read_stored_library());
@@ -894,7 +856,7 @@ async fn main() {
                         i18n.t("menu.library.label.default_name"),
                         save_library,
                     );
-                    push_library_toast(&mut popups, i18n, theme, &outcome);
+                    effects.push_library_toast(i18n, theme, &outcome);
                 }
                 if is_key_pressed(KeyCode::I) {
                     request_import_level_code(
@@ -907,16 +869,12 @@ async fn main() {
                 if let Some(imported) = poll_imported_level_code() {
                     match imported {
                         Ok(code) => match world.import_level_code(&code) {
-                            Ok(()) => popups.push(FloatingPopup {
-                                x: POPUP_X,
-                                y: POPUP_Y,
-                                text: i18n.t("editor.imported").to_string(),
-                                life: POPUP_LIFE_SEC,
-                                color: rgba(theme.text_accent),
-                            }),
-                            Err(err) => popups.push(error_popup(i18n, &err)),
+                            Ok(()) => {
+                                effects.push_toast(i18n.t("editor.imported"), theme.text_accent)
+                            }
+                            Err(err) => effects.push_error(i18n, &err),
                         },
-                        Err(err) => popups.push(error_popup(i18n, &err)),
+                        Err(err) => effects.push_error(i18n, &err),
                     }
                 }
                 let new_press = is_mouse_button_pressed(MouseButton::Left)
@@ -972,13 +930,11 @@ async fn main() {
                             }
                         }
                     } else {
-                        popups.push(FloatingPopup {
-                            x: POPUP_X,
-                            y: POPUP_Y,
-                            text: i18n.t("status.restart_confirm").to_string(),
-                            life: RESTART_CONFIRM_SEC as f32,
-                            color: rgba(theme.text_accent),
-                        });
+                        effects.push_timed_toast(
+                            i18n.t("status.restart_confirm"),
+                            theme.text_accent,
+                            RESTART_CONFIRM_SEC as f32,
+                        );
                     }
                 }
 
@@ -1110,12 +1066,7 @@ async fn main() {
                         && (is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift)));
                 world.set_vortex(vortex_input);
                 if world.vortex_active && !reduce_motion {
-                    warp_grid.apply_impulse(
-                        world.paddle_x,
-                        world.config.arena.paddle_y,
-                        280.0,
-                        -540.0 * dt,
-                    );
+                    effects.ripple_vortex(&world, dt);
                 }
 
                 let touch_screen_tap = touch_mode
@@ -1275,324 +1226,25 @@ async fn main() {
         }
 
         if !reduce_motion {
-            for ball in &world.balls {
-                if ball.stuck_offset.is_none() {
-                    warp_grid.apply_impulse(ball.x, ball.y, 95.0, 120.0 * dt);
-                }
-            }
+            effects.ripple_balls(&world, dt);
         }
 
         // Process visual & audio events
-        let mut brick_sfx_budget = MAX_BRICK_SFX_PER_FRAME;
-        let mut brick_warp_budget = MAX_BRICK_WARP_PER_FRAME;
-        let fine_board = world.is_fine_board();
-        let particle_stride = if reduce_motion {
-            REDUCED_MOTION_PARTICLE_STEP
-        } else {
-            1
-        };
+        let mut event_ctx = EventContext::new(&sfx, theme, i18n, &world, reduce_motion);
         for ev in events.drain(..) {
-            match ev {
-                GameEvent::BrickHit {
-                    x,
-                    y,
-                    color_idx,
-                    destroyed,
-                    points,
-                    multiplier,
-                } => {
-                    if take_budget(&mut brick_sfx_budget) {
-                        sfx.play_brick(world.combo);
-                    }
-                    if !reduce_motion && take_budget(&mut brick_warp_budget) {
-                        warp_grid.apply_impulse(x, y, 165.0, if destroyed { 320.0 } else { 140.0 });
-                    }
-                    let base_col = rgba(theme.brick_palette[color_idx % theme.brick_palette.len()]);
-                    let count = match (destroyed, fine_board) {
-                        (true, false) => BRICK_PARTICLES_DESTROYED,
-                        (false, false) => BRICK_PARTICLES_HIT,
-                        (true, true) => FINE_BRICK_PARTICLES_DESTROYED,
-                        (false, true) => FINE_BRICK_PARTICLES_HIT,
-                    };
-                    let gravity = if theme.style == RenderStyle::IndustrialMetal {
-                        GRAVITY_INDUSTRIAL
-                    } else {
-                        GRAVITY_DEFAULT
-                    };
-                    for i in (0..count).step_by(particle_stride) {
-                        let angle = (i as f32 / count as f32) * std::f32::consts::TAU
-                            + rand::gen_range(
-                                -BRICK_PARTICLE_ANGLE_JITTER,
-                                BRICK_PARTICLE_ANGLE_JITTER,
-                            );
-                        let spd = rand_in(BRICK_PARTICLE_SPEED);
-                        particles.push(Particle {
-                            x,
-                            y,
-                            vx: angle.cos() * spd,
-                            vy: angle.sin() * spd,
-                            size: rand_in(BRICK_PARTICLE_SIZE),
-                            life: BRICK_PARTICLE_LIFE,
-                            max_life: BRICK_PARTICLE_LIFE,
-                            color: base_col,
-                            gravity,
-                        });
-                    }
-                    if destroyed {
-                        if !reduce_motion {
-                            screen_shake =
-                                (screen_shake + SHAKE_BRICK_DESTROYED).min(SCREEN_SHAKE_MINOR_MAX);
-                        }
-                        for _ in (0..SHARDS_PER_BRICK).step_by(particle_stride) {
-                            shards.push(DebrisShard {
-                                x: x + rand::gen_range(-SHARD_SPREAD_X, SHARD_SPREAD_X),
-                                y: y + rand::gen_range(-SHARD_SPREAD_Y, SHARD_SPREAD_Y),
-                                vx: rand::gen_range(-SHARD_SPEED_X, SHARD_SPEED_X),
-                                vy: rand_in(SHARD_SPEED_Y),
-                                w: rand_in(SHARD_WIDTH),
-                                angle: rand::gen_range(0.0, std::f32::consts::TAU),
-                                v_angle: rand::gen_range(-SHARD_SPIN, SHARD_SPIN),
-                                life: SHARD_LIFE,
-                                max_life: SHARD_LIFE,
-                                color: base_col,
-                            });
-                        }
-                        popups.push(FloatingPopup {
-                            x: x + BRICK_POPUP_DX,
-                            y,
-                            text: format_score_popup(points, multiplier),
-                            life: BRICK_POPUP_LIFE,
-                            color: base_col,
-                        });
-                    }
-                }
-                GameEvent::Explosion { x, y, radius } => {
-                    sfx.play_explosion();
-                    if !reduce_motion {
-                        warp_grid.apply_impulse(x, y, radius * 2.2, 920.0);
-                        screen_shake = (screen_shake + SHAKE_EXPLOSION).min(SCREEN_SHAKE_MAX);
-                        chromatic_pulse = CHROMATIC_EXPLOSION;
-                        hit_stop_timer = HIT_STOP_SEC;
-                    }
-                    shockwaves.push(Shockwave {
-                        x,
-                        y,
-                        radius: EXPLOSION_WAVE_START_RADIUS,
-                        max_radius: radius * EXPLOSION_WAVE_RADIUS_FACTOR,
-                        life: EXPLOSION_WAVE_LIFE,
-                        max_life: EXPLOSION_WAVE_LIFE,
-                        color: rgba(theme.fireball_glow),
-                    });
-                    for _ in (0..EXPLOSION_PARTICLES).step_by(particle_stride) {
-                        let angle = rand::gen_range(0.0, std::f32::consts::TAU);
-                        let spd = rand_in(EXPLOSION_PARTICLE_SPEED);
-                        particles.push(Particle {
-                            x,
-                            y,
-                            vx: angle.cos() * spd,
-                            vy: angle.sin() * spd,
-                            size: rand_in(EXPLOSION_PARTICLE_SIZE),
-                            life: EXPLOSION_PARTICLE_LIFE,
-                            max_life: EXPLOSION_PARTICLE_LIFE,
-                            color: rgba(theme.fireball_glow),
-                            gravity: EXPLOSION_GRAVITY,
-                        });
-                    }
-                }
-                GameEvent::LightningBolt { from, to } => {
-                    sfx.play_lightning();
-                    if !reduce_motion {
-                        warp_grid.apply_impulse(to.0, to.1, 180.0, 520.0);
-                        screen_shake = (screen_shake + SHAKE_LIGHTNING).min(SCREEN_SHAKE_MINOR_MAX);
-                        chromatic_pulse = CHROMATIC_LIGHTNING;
-                    }
-                    arcs.push(LightningArc {
-                        from,
-                        to,
-                        life: LIGHTNING_ARC_LIFE,
-                    });
-                }
-                GameEvent::PortalWarp { from, to } => {
-                    sfx.play_portal();
-                    if !reduce_motion {
-                        warp_grid.apply_impulse(from.0, from.1, 170.0, -420.0);
-                        warp_grid.apply_impulse(to.0, to.1, 190.0, 520.0);
-                    }
-                    shockwaves.push(Shockwave {
-                        x: from.0,
-                        y: from.1,
-                        radius: PORTAL_WAVE_START_RADIUS,
-                        max_radius: PORTAL_WAVE_FROM.0,
-                        life: PORTAL_WAVE_FROM.1,
-                        max_life: PORTAL_WAVE_FROM.1,
-                        color: rgba(theme.lightning_color),
-                    });
-                    shockwaves.push(Shockwave {
-                        x: to.0,
-                        y: to.1,
-                        radius: PORTAL_WAVE_START_RADIUS,
-                        max_radius: PORTAL_WAVE_TO.0,
-                        life: PORTAL_WAVE_TO.1,
-                        max_life: PORTAL_WAVE_TO.1,
-                        color: rgba(theme.paddle_accent),
-                    });
-                    popups.push(FloatingPopup {
-                        x: to.0 + PORTAL_POPUP_DX,
-                        y: to.1 + PORTAL_POPUP_DY,
-                        text: i18n.t("status.portal_warp").to_string(),
-                        life: PORTAL_POPUP_LIFE,
-                        color: rgba(theme.lightning_color),
-                    });
-                }
-                GameEvent::PaddleHit { x, y } => {
-                    sfx.play_paddle();
-                    if !reduce_motion {
-                        warp_grid.apply_impulse(x, y, 130.0, 260.0);
-                    }
-                    for _ in (0..PADDLE_PARTICLES).step_by(particle_stride) {
-                        let angle = rand::gen_range(0.0, std::f32::consts::TAU);
-                        let spd = rand_in(PADDLE_PARTICLE_SPEED);
-                        particles.push(Particle {
-                            x,
-                            y,
-                            vx: angle.cos() * spd,
-                            vy: angle.sin() * spd,
-                            size: PADDLE_PARTICLE_SIZE,
-                            life: PADDLE_PARTICLE_LIFE,
-                            max_life: PADDLE_PARTICLE_LIFE,
-                            color: rgba(theme.paddle_core),
-                            gravity: 0.0,
-                        });
-                    }
-                }
-                GameEvent::WallHit { x, y } => {
-                    sfx.play_wall();
-                    if !reduce_motion {
-                        warp_grid.apply_impulse(x, y, 100.0, 180.0);
-                    }
-                    for _ in (0..WALL_PARTICLES).step_by(particle_stride) {
-                        let angle = rand::gen_range(0.0, std::f32::consts::TAU);
-                        let spd = rand_in(WALL_PARTICLE_SPEED);
-                        particles.push(Particle {
-                            x,
-                            y,
-                            vx: angle.cos() * spd,
-                            vy: angle.sin() * spd,
-                            size: WALL_PARTICLE_SIZE,
-                            life: WALL_PARTICLE_LIFE,
-                            max_life: WALL_PARTICLE_LIFE,
-                            color: rgba(theme.border_color),
-                            gravity: 0.0,
-                        });
-                    }
-                }
-                GameEvent::PowerUpCollected { kind, x, y } => {
-                    sfx.play_powerup();
-                    if !reduce_motion {
-                        warp_grid.apply_impulse(x, y, 150.0, 360.0);
-                    }
-                    let pop_col = rgba(if kind.is_malus() {
-                        MALUS_COLOR
-                    } else {
-                        BONUS_COLOR
-                    });
-                    shockwaves.push(Shockwave {
-                        x,
-                        y,
-                        radius: POWERUP_WAVE_START_RADIUS,
-                        max_radius: POWERUP_WAVE_RADIUS,
-                        life: POWERUP_WAVE_LIFE,
-                        max_life: POWERUP_WAVE_LIFE,
-                        color: pop_col,
-                    });
-                    let label = i18n.t(kind.i18n_key()).to_string();
-                    popups.push(FloatingPopup {
-                        x: (x + POWERUP_POPUP_DX).clamp(POPUP_MIN_X, POPUP_MAX_X),
-                        y: y + POWERUP_POPUP_DY,
-                        text: label,
-                        life: POWERUP_POPUP_LIFE,
-                        color: pop_col,
-                    });
-                }
-                GameEvent::LaserFired { x, y } => {
-                    sfx.play_laser();
-                    particles.push(Particle {
-                        x,
-                        y,
-                        vx: 0.0,
-                        vy: LASER_PARTICLE_VY,
-                        size: LASER_PARTICLE_SIZE,
-                        life: LASER_PARTICLE_LIFE,
-                        max_life: LASER_PARTICLE_LIFE,
-                        color: rgba(theme.paddle_accent),
-                        gravity: 0.0,
-                    });
-                }
-            }
+            effects.handle(ev, &mut event_ctx);
         }
-        cap_oldest(&mut particles, MAX_PARTICLES);
-        cap_oldest(&mut shards, MAX_SHARDS);
-        cap_oldest(&mut shockwaves, MAX_SHOCKWAVES);
-        cap_oldest(&mut arcs, MAX_ARCS);
-        cap_oldest(&mut popups, MAX_POPUPS);
-
-        warp_grid.update(raw_dt);
-        if screen_shake > 0.0 {
-            screen_shake = (screen_shake - raw_dt * SCREEN_SHAKE_DECAY_PER_SEC).max(0.0);
-        }
-        if chromatic_pulse > 0.0 {
-            chromatic_pulse = (chromatic_pulse - raw_dt * CHROMATIC_DECAY_PER_SEC).max(0.0);
-        }
-        particles.retain_mut(|p| {
-            p.x += p.vx * dt;
-            p.y += p.vy * dt;
-            p.vy += p.gravity * dt;
-            p.life -= raw_dt;
-            p.life > 0.0
-        });
-        shards.retain_mut(|s| {
-            s.x += s.vx * dt;
-            s.y += s.vy * dt;
-            s.vy += SHARD_GRAVITY * dt;
-            s.angle += s.v_angle * dt;
-            s.life -= raw_dt;
-            s.life > 0.0
-        });
-        shockwaves.retain_mut(|s| {
-            s.life -= raw_dt;
-            let progress = 1.0 - (s.life / s.max_life).clamp(0.0, 1.0);
-            s.radius = s.max_radius * progress;
-            s.life > 0.0
-        });
-        arcs.retain_mut(|a| {
-            a.life -= raw_dt;
-            a.life > 0.0
-        });
-        popups.retain_mut(|pop| {
-            pop.y -= POPUP_RISE_SPEED * raw_dt;
-            pop.life -= raw_dt;
-            pop.life > 0.0
-        });
-
-        let shake_x = if screen_shake > 0.0 {
-            rand::gen_range(-screen_shake, screen_shake)
-        } else {
-            0.0
-        };
-        let shake_y = if screen_shake > 0.0 {
-            rand::gen_range(-screen_shake, screen_shake)
-        } else {
-            0.0
-        };
+        effects.update(dt, raw_dt);
+        let shake = effects.shake_offset();
 
         // Backdrop pass: nebula and stars fill the whole window, bars included.
         let backdrop = backdrop_rect_for_layout(sw, sh, view_scale, view_ox, view_oy);
-        let shake_target = vec2(arena_w * 0.5 + shake_x, arena_h * 0.5 + shake_y);
+        let shake_target = vec2(arena_w * 0.5 + shake.x, arena_h * 0.5 + shake.y);
         set_default_camera();
         clear_background(LETTERBOX_COLOR);
         set_camera(&Camera2D {
             zoom: vec2(2.0 / backdrop.w, 2.0 / backdrop.h),
-            target: backdrop_camera_target(backdrop, vec2(shake_x, shake_y)),
+            target: backdrop_camera_target(backdrop, shake),
             ..Default::default()
         });
         // Drawn rect inflated by the shake amplitude so the shaking camera never shows the clear colour.
@@ -1636,14 +1288,19 @@ async fn main() {
             ..Default::default()
         });
 
-        draw_arena_background(&world, theme, &warp_grid, chromatic_pulse);
+        draw_arena_background(
+            &world,
+            theme,
+            effects.warp_grid(),
+            effects.chromatic_pulse(),
+        );
         draw_bricks(&world, theme, &ui_font, time);
         draw_boss_and_hazards(&world, theme, i18n, &ui_font);
         draw_paddle_and_lasers(&world, theme, time);
 
         gl_use_material(&add_mat);
-        draw_balls(&world, theme, chromatic_pulse);
-        draw_additive_fx(&particles, &shards, &shockwaves, &arcs, theme);
+        draw_balls(&world, theme, effects.chromatic_pulse());
+        effects.draw_additive(theme);
         gl_use_default_material();
 
         // Draw capsules above additive explosions/glows so icons stay 100% crisp and readable
@@ -1657,7 +1314,7 @@ async fn main() {
             i18n.t("menu.home.button.editor"),
         );
         if !menu_visible {
-            draw_popups(&popups, &ui_font);
+            effects.draw_popups(&ui_font);
         }
         draw_hud(&HudContext {
             victory_outcome: victory_outcome(
@@ -1690,7 +1347,7 @@ async fn main() {
                 arena_h,
             );
             // Toasts stay readable over the menu panel.
-            draw_popups(&popups, &ui_font);
+            effects.draw_popups(&ui_font);
         }
 
         if dev_state.active {
