@@ -20,6 +20,7 @@ mod editor_input;
 mod effects;
 mod hotkeys;
 mod input;
+mod profile;
 mod render;
 mod resume;
 mod session;
@@ -49,13 +50,13 @@ use kinetix_app::menu::{
 };
 use kinetix_app::persistence::{load_progress, load_settings, save_settings, Settings};
 use kinetix_app::play_source::PlaySource;
-use kinetix_app::records::Records;
 use kinetix_app::satisfaction::{level_names, satisfaction_levels as combined_satisfaction_levels};
 use kinetix_core::config::{GameConfig, LevelPack, ThemeRegistry};
 use kinetix_core::i18n::{I18nCatalog, Language};
 use kinetix_core::level_code::LevelCodeError;
 use kinetix_core::physics::{BrickKind, GameEvent, GameWorld, SessionStatus};
 use macroquad::prelude::*;
+use profile::Profile;
 use render::arena::{
     draw_arena_background, draw_balls, draw_bricks, draw_capsules, draw_hazards,
     draw_paddle_and_lasers,
@@ -63,8 +64,7 @@ use render::arena::{
 use render::backdrop::{draw_backdrop, ArtScene, Backdrop, BackdropArt};
 use render::boss::{boss_display_name, draw_boss, BossView};
 use render::hud::{
-    draw_dev_panel, draw_hud, draw_touch_hud, HudContext, HudState, InputKind, ResultCard,
-    TouchScreen,
+    draw_dev_panel, draw_hud, draw_touch_hud, HudContext, HudState, InputKind, TouchScreen,
 };
 use render::touch::{draw_touch_overlay, TouchOverlayContext};
 use render::world::{worlds as world_looks, BossShape};
@@ -363,8 +363,7 @@ async fn main() {
     let mut menu_anim = FocusAnim::default();
     let mut menu_canvas = MenuCanvas::default();
     let mut volumes = [VOLUME_MAX; 2];
-    // Medals beyond the cleared ones appear once results are recorded.
-    let records = Records::default();
+    let mut profile = Profile::load();
     let mut menu_model = MenuModelCache::new();
     // Sector started last from the menu, focused first when its world is opened again.
     let mut last_started_sector: Option<usize> = None;
@@ -542,6 +541,9 @@ async fn main() {
             touch_deck.drag_touch_id = None;
         }
 
+        if profile.take_menu_change() {
+            menu_model.invalidate();
+        }
         if screen != AppScreen::Editor {
             // The high score only matters while the menu shows it; keying on it during play
             // would rebuild the whole model on every new record.
@@ -592,7 +594,7 @@ async fn main() {
                         worlds: &worlds,
                         max_unlocked: world.max_unlocked_level,
                         themes: &theme_reg.themes,
-                        records: &records,
+                        records: &profile.records,
                     },
                 );
                 model
@@ -1000,6 +1002,7 @@ async fn main() {
                     }
                 }
 
+                profile.tracker.before_update(&world);
                 let prev_status = world.status;
                 let lives_before = world.lives;
                 world.update(dt, &mut events);
@@ -1023,6 +1026,8 @@ async fn main() {
             }
         }
 
+        profile.observe(&world, &session, &dev_state);
+        profile.warn(&mut effects, i18n);
         sync_progress(&mut progress_guard, &dev_state, &mut world, session.source);
         // A new high score is persisted without waiting for pause / game over, throttled.
         save_tracker.persist_if_due(&world, theme_idx, lang == Language::Fr, now_sec);
@@ -1249,7 +1254,7 @@ async fn main() {
             dev_mode: dev_state.active,
             rt_w,
             rt_h,
-            card: ResultCard::default(),
+            card: profile.card(),
             state: &hud_state.clone(),
         };
         // Touch screens get their HUD in window space, below; the title has none.

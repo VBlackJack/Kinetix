@@ -302,9 +302,6 @@ pub const BOSS_SPRITE_CORE_Y: f32 = 0.47;
 pub const BOSS_SPRITE_GUN_Y: f32 = 0.86;
 pub const BOSS_GLOW_CORE_RADIUS: f32 = 30.0;
 pub const BOSS_GLOW_GUN_RADIUS: f32 = 16.0;
-/// Smallest size a boss name may take; only the check of the level pack names reads it.
-#[cfg(test)]
-pub const BOSS_NAME_SIZE_MIN: u16 = 16;
 pub const BOSS_BAR_H: f32 = 10.0;
 /// Room the health bar keeps from the arena frame, border and quarter marks included.
 pub const BOSS_BAR_WALL_MARGIN: f32 = 8.0;

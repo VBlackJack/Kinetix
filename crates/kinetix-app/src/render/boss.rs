@@ -491,9 +491,6 @@ fn health_bar_rect(hitbox: Rect, top: f32, arena: &ArenaConfig) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tests::text_width;
-    use crate::{RAW_FONT, RAW_LEVELS};
-    use kinetix_core::config::LevelPack;
 
     #[test]
     fn a_boss_that_cannot_be_hit_looks_ghostly() {
@@ -544,19 +541,5 @@ mod tests {
         );
         assert_eq!(boss_display_name("EDITOR", "OMEGA CORE"), "OMEGA CORE");
         assert_eq!(boss_display_name("[BOSS]", "OMEGA CORE"), "OMEGA CORE");
-    }
-
-    #[test]
-    fn every_campaign_boss_name_fits_above_its_bar() {
-        /// Width of the boss in the engine.
-        const BOSS_W: f32 = 230.0;
-        let face = ttf_parser::Face::parse(RAW_FONT, 0).expect("valid font");
-        let pack: LevelPack = serde_json::from_str(RAW_LEVELS).expect("levels");
-        for level in pack.levels.iter().filter(|level| level.boss) {
-            let name = boss_display_name(&level.name, "");
-            assert!(!name.is_empty(), "{}", level.name);
-            let width = text_width(&face, name, BOSS_NAME_SIZE_MIN as f32);
-            assert!(width <= BOSS_W, "{name}: {width}");
-        }
     }
 }

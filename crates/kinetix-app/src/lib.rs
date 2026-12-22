@@ -24,6 +24,7 @@ pub mod menu;
 pub mod persistence;
 pub mod play_source;
 pub mod records;
+pub mod run_record;
 pub mod satisfaction;
 pub mod share_link;
 pub mod storage;

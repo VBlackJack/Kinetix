@@ -343,6 +343,11 @@ impl MenuModelCache {
         &self.model
     }
 
+    /// Forces a rebuild on the next `get`: something outside the key changed.
+    pub(crate) fn invalidate(&mut self) {
+        self.key = None;
+    }
+
     /// The cached model, for the values that change without a rebuild.
     pub(crate) fn current_mut(&mut self) -> &mut MenuModel {
         &mut self.model

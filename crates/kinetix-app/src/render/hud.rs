@@ -21,7 +21,7 @@ mod bar;
 mod end_screen;
 mod touch_hud;
 
-pub(crate) use end_screen::ResultCard;
+pub(crate) use end_screen::{CardMedals, ResultCard};
 pub(crate) use touch_hud::{draw_touch_hud, TouchScreen};
 
 use super::{rgba, txt, MALUS_COLOR};
