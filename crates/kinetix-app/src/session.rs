@@ -24,7 +24,8 @@ use kinetix_app::library::{sanitize_name, Library, LibraryEntry, LibraryError, S
 use kinetix_app::menu::{MenuAction, PageId};
 use kinetix_app::persistence::{high_score_save_due, save_progress};
 use kinetix_app::play_source::{progress_frozen, PlaySource};
-use kinetix_core::config::LevelDef;
+use kinetix_app::shared_level::{offer, SharedOffer};
+use kinetix_core::config::{GameConfig, LevelDef};
 use kinetix_core::level_code::{parse_level_code, LevelCodeError};
 use kinetix_core::physics::{GameWorld, SessionStatus};
 
@@ -233,6 +234,30 @@ pub(crate) fn start_shared_level(
     world.lives = world.config.gameplay.initial_lives;
     world.score = 0;
     Ok(())
+}
+
+/// Where leaving a board for `page` really leads. The offer page of a shared level is rebuilt
+/// from the board that was played, whatever other link was looked at in the meantime; with
+/// nothing to offer, it is Home.
+pub(crate) fn page_after_board(
+    page: PageId,
+    session: &Session,
+    shared: &mut Option<SharedOffer>,
+    config: &GameConfig,
+    levels: &[LevelDef],
+) -> PageId {
+    if page != PageId::Shared {
+        return page;
+    }
+    *shared = session
+        .editor_snapshot
+        .clone()
+        .and_then(|code| offer(code, config, levels).ok());
+    if shared.is_some() {
+        page
+    } else {
+        PageId::Home
+    }
 }
 
 /// What restarting the current board did.
@@ -2006,5 +2031,29 @@ mod tests {
             victory_outcome(session.source, &world, pack.levels.len(), 0),
             VictoryOutcome::ToTitle(PageId::Shared)
         );
+    }
+
+    #[test]
+    fn a_left_shared_level_is_offered_again_after_another_link() {
+        let config: GameConfig = serde_json::from_str(RAW_GAME_CONFIG).expect("config");
+        let pack: LevelPack = serde_json::from_str(RAW_LEVELS).expect("levels");
+        let mut world = GameWorld::new(config.clone(), &pack.levels);
+        let mut session = Session::campaign();
+        start_shared_level(&mut session, &mut world, "KTX1:111").expect("level A");
+        // Level B was offered then dismissed, or is still the last one offered.
+        let other = offer("KTX1:11".to_owned(), &config, &pack.levels).expect("level B");
+        for mut shared in [None, Some(other)] {
+            let page =
+                page_after_board(PageId::Shared, &session, &mut shared, &config, &pack.levels);
+            assert_eq!(page, PageId::Shared);
+            assert_eq!(
+                shared.map(|o| (o.code, o.bricks)),
+                Some(("KTX1:111".to_owned(), 3))
+            );
+        }
+        session.editor_snapshot = None;
+        let mut shared = None;
+        let page = page_after_board(PageId::Shared, &session, &mut shared, &config, &pack.levels);
+        assert_eq!((page, shared), (PageId::Home, None));
     }
 }

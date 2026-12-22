@@ -48,6 +48,7 @@ use kinetix_app::library::{
 };
 use kinetix_app::menu::{
     draw_menu, AchievementRow, FocusAnim, Menu, MenuAction, MenuBackdrop, MenuCanvas, MenuFrame,
+    PageId,
 };
 use kinetix_app::persistence::{load_progress, load_settings, save_settings, Settings};
 use kinetix_app::play_source::PlaySource;
@@ -80,10 +81,11 @@ use render::{
 use resume::{mask_restart_confirm, resume_mask_for, MenuPlay};
 use session::{
     advance_after_victory, apply_session_pause_action, delete_library_level, enter_editor,
-    level_label, live_campaign_sector, restart_current, resume_live_run, save_board_to_library,
-    start_daily, start_editor_test, start_library_level, start_run_from_title, start_satisfaction,
-    start_shared_level, sync_progress, victory_continues, victory_outcome, LibraryOutcome,
-    PauseOutcome, RestartOutcome, SaveTracker, Session, VictoryOutcome,
+    level_label, live_campaign_sector, page_after_board, restart_current, resume_live_run,
+    save_board_to_library, start_daily, start_editor_test, start_library_level,
+    start_run_from_title, start_satisfaction, start_shared_level, sync_progress, victory_continues,
+    victory_outcome, LibraryOutcome, PauseOutcome, RestartOutcome, SaveTracker, Session,
+    VictoryOutcome,
 };
 use title::{
     add_menu_details, build_menu_model, build_worlds, continue_info, continue_sector,
@@ -1115,7 +1117,19 @@ async fn main() {
                         ) {
                             PauseOutcome::ToTitle => {
                                 // Giving a shared level up leads back to its page.
-                                if session.source == PlaySource::Shared && shared_offer.is_some() {
+                                let page = if session.source == PlaySource::Shared {
+                                    PageId::Shared
+                                } else {
+                                    PageId::Home
+                                };
+                                let page = page_after_board(
+                                    page,
+                                    &session,
+                                    &mut shared_offer,
+                                    &config,
+                                    &level_pack.levels,
+                                );
+                                if page == PageId::Shared {
                                     menu.open_shared(arena_pointer);
                                 } else {
                                     menu.open_home(arena_pointer);
@@ -1235,6 +1249,13 @@ async fn main() {
                                     }
                                 }
                                 VictoryOutcome::ToTitle(page) => {
+                                    let page = page_after_board(
+                                        page,
+                                        &session,
+                                        &mut shared_offer,
+                                        &config,
+                                        &level_pack.levels,
+                                    );
                                     open_menu_page(
                                         &mut menu,
                                         menu_model.current(),
