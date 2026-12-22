@@ -31,6 +31,7 @@ use kinetix_app::announce::Announcements;
 use kinetix_app::daily::DailyState;
 use kinetix_app::prefs::{next_renderer, volume_or_max, Prefs};
 use kinetix_app::records::Records;
+use kinetix_app::run_record::Cached;
 use kinetix_app::run_record::{ledger, report_board, BoardEnd, BoardReport, BoardTracker, Ledger};
 use kinetix_app::storage::SaveError;
 use kinetix_app::trails::{TrailCatalog, TrailDef, TrailSelection};
@@ -54,6 +55,10 @@ pub(crate) struct Profile {
     card: ResultCard,
     /// Something the menu shows from the profile changed.
     menu_changed: bool,
+    /// Counts the changes of the records and daily results.
+    revision: u64,
+    /// Scans of the whole campaign, shown every frame.
+    scans: Cached<(u64, usize), (u32, Vec<Achievement>)>,
     /// A save failed and the player has not been told yet.
     save_failed: bool,
     /// The warning is shown once per session.
@@ -98,6 +103,8 @@ impl Profile {
             tracker: BoardTracker::default(),
             card: ResultCard::default(),
             menu_changed: false,
+            revision: 0,
+            scans: Cached::default(),
             save_failed,
             warned: false,
         }
@@ -141,6 +148,21 @@ impl Profile {
     /// Medals won over the whole campaign.
     pub(crate) fn medal_total(&self, sectors: usize, unlocked: usize) -> u32 {
         self.records.totals(0..sectors, unlocked).won
+    }
+
+    /// Medals won and achievements, scanned again only after a result or an unlock.
+    pub(crate) fn scans(
+        &mut self,
+        unlocked: usize,
+        levels: &[LevelDef],
+    ) -> &(u32, Vec<Achievement>) {
+        let (records, daily) = (&self.records, &self.daily);
+        self.scans.get((self.revision, unlocked), || {
+            (
+                records.totals(0..levels.len(), unlocked).won,
+                achievements::status(records, unlocked, levels, daily),
+            )
+        })
     }
 
     /// The trail to draw with `total` medals.
@@ -273,6 +295,7 @@ impl Profile {
         let sectors = levels.len();
         let medals_before = self.medal_total(sectors, unlocked);
         let achieved_before = self.achievements(unlocked, levels);
+        self.revision += 1;
         let report = report_board(
             end,
             ledger,

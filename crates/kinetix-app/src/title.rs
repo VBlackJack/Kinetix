@@ -17,6 +17,7 @@
 //! Title screen: world / sector selection logic, keyboard input and drawing.
 
 use crate::tuning::*;
+use crate::AppScreen;
 use kinetix_app::daily::{self, DailyState};
 use kinetix_app::library::{Library, MAX_LIBRARY_LEVELS};
 use kinetix_app::menu::TrailInfo;
@@ -28,6 +29,7 @@ use kinetix_app::records::Records;
 use kinetix_app::trails::TrailCatalog;
 use kinetix_core::config::{LevelDef, ThemeDef};
 use kinetix_core::i18n::{I18nCatalog, Language};
+use kinetix_core::physics::SessionStatus;
 use macroquad::input::{Touch, TouchPhase};
 use macroquad::prelude::*;
 
@@ -428,6 +430,16 @@ pub(crate) struct MenuModelKey {
     pub(crate) editor_available: bool,
 }
 
+/// Whether the menu model may be shown this frame. A running board shows no page: pause, the end
+/// screens and the title all do, or lead to one.
+pub(crate) fn menu_model_needed(screen: AppScreen, status: SessionStatus) -> bool {
+    match screen {
+        AppScreen::Editor => false,
+        AppScreen::TitleMenu => true,
+        AppScreen::InGame => status != SessionStatus::Playing,
+    }
+}
+
 /// The last built menu model and the key it was built for.
 pub(crate) struct MenuModelCache {
     key: Option<MenuModelKey>,
@@ -598,6 +610,17 @@ pub(crate) fn without_dev_keys(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_running_board_needs_no_menu_model() {
+        use kinetix_core::physics::SessionStatus::*;
+        assert!(!menu_model_needed(AppScreen::InGame, Playing));
+        assert!(!menu_model_needed(AppScreen::Editor, Paused));
+        for status in [Paused, Victory, GameOver] {
+            assert!(menu_model_needed(AppScreen::InGame, status));
+        }
+        assert!(menu_model_needed(AppScreen::TitleMenu, Playing));
+    }
     use crate::tests::catalogs;
     use crate::RAW_LEVELS;
     use crate::RAW_THEMES;

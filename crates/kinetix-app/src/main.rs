@@ -86,9 +86,9 @@ use session::{
 };
 use title::{
     add_menu_details, build_menu_model, build_worlds, continue_info, continue_sector,
-    daily_share_text, daily_view, is_sector_unlocked, open_menu_page, pointer_frame,
-    read_menu_input, shareable_day, shared_name, trail_info, MenuDetails, MenuModelCache,
-    MenuModelKey, MenuModelSource, WheelPager,
+    daily_share_text, daily_view, is_sector_unlocked, menu_model_needed, open_menu_page,
+    pointer_frame, read_menu_input, shareable_day, shared_name, trail_info, MenuDetails,
+    MenuModelCache, MenuModelKey, MenuModelSource, WheelPager,
 };
 use tuning::*;
 use vfx::{additive_material, nebula_material, Starfield, WarpGrid};
@@ -626,7 +626,13 @@ async fn main() {
         if profile.take_menu_change() {
             menu_model.invalidate();
         }
-        if screen != AppScreen::Editor {
+        // The pause page holds fixed buttons only, but it is laid out on the frame the pause
+        // begins: the canvas follows every frame.
+        let model = menu_model.current_mut();
+        model.canvas = menu_canvas;
+        model.touch = touch_mode;
+        model.reduce_motion = reduce_motion;
+        if menu_model_needed(screen, world.status) {
             // The high score only matters while the menu shows it; keying on it during play
             // would rebuild the whole model on every new record.
             let shown_high_score = if menu_is_visible(screen, world.status) {
@@ -713,8 +719,9 @@ async fn main() {
             model.sfx_volume = Some(shown_volume(!sfx.muted, sfx.sfx_volume));
             model.music_volume = Some(shown_volume(sfx.music_enabled, sfx.music_volume));
             model.renderer_auto = profile.auto_renderer;
-            model.achievements = profile
-                .achievements(world.max_unlocked_level, &level_pack.levels)
+            let (medals, achieved) = profile.scans(world.max_unlocked_level, &level_pack.levels);
+            let medals = *medals;
+            model.achievements = achieved
                 .iter()
                 .map(|a| AchievementRow {
                     name_key: a.name_key,
@@ -723,7 +730,6 @@ async fn main() {
                     goal: a.goal,
                 })
                 .collect();
-            let medals = profile.medal_total(level_pack.levels.len(), world.max_unlocked_level);
             model.trail = Some(trail_info(
                 i18n,
                 &profile.trails,
@@ -1474,7 +1480,9 @@ async fn main() {
         draw_paddle_and_lasers(&world, theme, time);
 
         gl_use_material(&add_mat);
-        let medals = profile.medal_total(level_pack.levels.len(), world.max_unlocked_level);
+        let medals = profile
+            .scans(world.max_unlocked_level, &level_pack.levels)
+            .0;
         draw_balls(
             &world,
             theme,
