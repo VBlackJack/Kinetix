@@ -956,6 +956,9 @@ fn build_pause(layout: &mut PageLayout, space: &Space) {
     button_stack(layout, space, Label::Key("menu.pause.title"), None, buttons);
 }
 
+/// Distance from the last button to the warning under it.
+const SHARED_WARNING_DROP: f32 = 28.0;
+
 fn build_shared(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
     let buttons = vec![
         (
@@ -982,6 +985,21 @@ fn build_shared(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
         Some(Label::Text(name)),
         buttons,
     );
+    if model.shared_warns {
+        if let Some(last) = layout.widgets.last() {
+            let below = last.rect.y + last.rect.h + SHARED_WARNING_DROP;
+            let max_w = space.w - 2.0 * MARGIN;
+            layout.texts.push(text(
+                Label::Key("menu.shared.paused"),
+                space.w * 0.5,
+                below,
+                SIZE_SMALL,
+                Align::Center,
+                Tone::Primary,
+                max_w,
+            ));
+        }
+    }
 }
 
 fn build_daily(layout: &mut PageLayout, space: &Space, model: &MenuModel) {

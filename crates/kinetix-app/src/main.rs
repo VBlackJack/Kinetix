@@ -53,7 +53,7 @@ use kinetix_app::persistence::{load_progress, load_settings, save_settings, Sett
 use kinetix_app::play_source::PlaySource;
 use kinetix_app::prefs::{setting, Setting};
 use kinetix_app::satisfaction::{level_names, satisfaction_levels as combined_satisfaction_levels};
-use kinetix_app::shared_level::{from_fragment, SharedOffer};
+use kinetix_app::shared_level::{from_fragment, present, Place, SharedOffer, Showing};
 use kinetix_core::config::{GameConfig, LevelPack, ThemeRegistry};
 use kinetix_core::i18n::{I18nCatalog, Language};
 use kinetix_core::level_code::LevelCodeError;
@@ -219,6 +219,12 @@ fn apply_settings_action(action: MenuAction, ctx: &mut SettingsContext) -> bool 
     }
     true
 }
+
+/// The offer page before it is shown.
+const NOT_SHOWN: Showing = Showing {
+    return_to_board: false,
+    warn: false,
+};
 
 /// The clock of a drawing that only moves for show: it stands still under reduced motion.
 fn animation_time(time: f32, reduce_motion: bool) -> f32 {
@@ -403,6 +409,10 @@ async fn main() {
     let mut shared_offer: Option<SharedOffer> = None;
     // True while the offer page still has to be shown.
     let mut shared_waiting = false;
+    // How the offer page was opened: what leaving it goes back to.
+    let mut shared_showing = NOT_SHOWN;
+    // True once any board was on screen.
+    let mut board_started = false;
     // True while the power-up generator holds the seed of a daily board.
     let mut daily_seeded = false;
     // True once a campaign run was played, so that Continue may take it up again.
@@ -518,15 +528,42 @@ async fn main() {
                 None => {}
             }
         }
-        // The page waits until the editor is left; a game in progress is paused for it.
-        if shared_waiting && screen != AppScreen::Editor {
-            if screen == AppScreen::InGame && world.status == SessionStatus::Playing {
-                world.status = SessionStatus::Paused;
+        // The page waits until the editor and its test are left; a game in progress is paused.
+        if shared_waiting {
+            let place = match screen {
+                AppScreen::TitleMenu => Place::Menus,
+                AppScreen::InGame => Place::Board,
+                AppScreen::Editor => Place::Editor,
+            };
+            let editor_test = session.source == PlaySource::EditorTest;
+            // What Continue or Tab would take up again from the menus.
+            let resumable = board_started
+                && (editor_test
+                    || live_campaign_sector(
+                        campaign_run_started,
+                        session.source,
+                        &world,
+                        level_pack.levels.len(),
+                    )
+                    .is_some());
+            if let Some(showing) = present(place, editor_test, resumable) {
+                if screen == AppScreen::InGame && world.status == SessionStatus::Playing {
+                    world.status = SessionStatus::Paused;
+                }
+                // A second link over the page keeps the way back to the board.
+                shared_showing = Showing {
+                    return_to_board: showing.return_to_board || shared_showing.return_to_board,
+                    warn: showing.warn || shared_showing.warn,
+                };
+                screen = AppScreen::TitleMenu;
+                pause_menu_open = false;
+                menu.open_shared(arena_pointer);
+                shared_waiting = false;
             }
-            screen = AppScreen::TitleMenu;
-            menu.open_shared(arena_pointer);
-            shared_waiting = false;
+        } else if screen != AppScreen::TitleMenu {
+            shared_showing = NOT_SHOWN;
         }
+        board_started |= screen == AppScreen::InGame;
 
         let dev_toggled = toggle_dev_mode(&mut dev_state, &mut effects, i18n, theme);
         let DevKeys {
@@ -710,6 +747,7 @@ async fn main() {
             model.shared_level = shared_offer
                 .as_ref()
                 .map(|offer| shared_name(i18n, offer.bricks));
+            model.shared_warns = shared_showing.warn;
             model.daily = Some(view.info);
             model.daily_summary = view.summary;
             model.daily_shareable = view.shareable;
@@ -883,11 +921,23 @@ async fn main() {
                                     // Still on offer, so that it can be tried again.
                                     shared_offer = Some(offer);
                                     shared_waiting = true;
+                                } else {
+                                    if shared_showing.return_to_board {
+                                        // Back to the game, still paused.
+                                        screen = AppScreen::InGame;
+                                    }
+                                    shared_showing = NOT_SHOWN;
                                 }
                                 effects.push_library_toast(i18n, theme, &outcome);
                             }
                         }
-                        MenuAction::DismissShared => shared_offer = None,
+                        MenuAction::DismissShared => {
+                            shared_offer = None;
+                            if shared_showing.return_to_board {
+                                screen = AppScreen::InGame;
+                            }
+                            shared_showing = NOT_SHOWN;
+                        }
                         MenuAction::StartDaily => {
                             start_daily(
                                 &mut session,
@@ -935,7 +985,10 @@ async fn main() {
                         _ => {}
                     }
                 }
-                if input.enter && screen == AppScreen::InGame {
+                // Going back from the offer page leaves the board exactly as it was.
+                let went_back =
+                    matches!(action, MenuAction::DismissShared | MenuAction::SaveShared);
+                if input.enter && screen == AppScreen::InGame && !went_back {
                     // Started by keyboard: the paddle stays centred until the pointer moves.
                     world.set_paddle_target(arena_w * 0.5);
                     touch_override_active = true;

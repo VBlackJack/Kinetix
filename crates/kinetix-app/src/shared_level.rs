@@ -36,6 +36,41 @@ const FRAGMENT_MARK: char = '#';
 const LEVEL_MARK: &str = "#level=";
 const WEB_SCHEMES: [&str; 2] = ["http://", "https://"];
 
+/// Where the player is when an offer wants to show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    Menus,
+    /// A board is on screen, playing, paused or just ended.
+    Board,
+    Editor,
+}
+
+/// How the offer page is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Showing {
+    /// "Not now" and "Save" go back to the board on screen.
+    pub return_to_board: bool,
+    /// Playing the level would end a game or lose a drawn board: the page says so.
+    pub warn: bool,
+}
+
+/// Whether the offer may show now. It waits over the editor and over an editor test.
+/// `resumable` says that a run or a drawn board is kept behind the menus.
+pub fn present(place: Place, editor_test: bool, resumable: bool) -> Option<Showing> {
+    match place {
+        Place::Editor => None,
+        Place::Board if editor_test => None,
+        Place::Board => Some(Showing {
+            return_to_board: true,
+            warn: true,
+        }),
+        Place::Menus => Some(Showing {
+            return_to_board: false,
+            warn: resumable,
+        }),
+    }
+}
+
 /// A level waiting for the player to decide.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SharedOffer {
@@ -150,6 +185,17 @@ mod tests {
             again.import_level_code(&read).expect("imports");
             assert_eq!(again.export_level_code(), code, "{typed}");
         }
+    }
+
+    #[test]
+    fn an_offer_waits_over_the_editor_and_remembers_the_board_it_interrupted() {
+        assert_eq!(present(Place::Editor, true, true), None);
+        assert_eq!(present(Place::Board, true, false), None);
+        let over_run = present(Place::Board, false, false).expect("shown");
+        assert!(over_run.return_to_board && over_run.warn);
+        let kept = present(Place::Menus, false, true).expect("shown");
+        assert!(!kept.return_to_board && kept.warn);
+        assert!(!present(Place::Menus, false, false).expect("shown").warn);
     }
 
     #[test]

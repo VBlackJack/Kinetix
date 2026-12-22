@@ -135,6 +135,7 @@
       }
     },
     "shared": {
+      "paused": "Your current game is paused. Playing this level will end it.",
       "title": "SOMEONE SHARED A LEVEL WITH YOU",
       "bricks": "{count} BRICKS",
       "level_name": "SHARED LEVEL",

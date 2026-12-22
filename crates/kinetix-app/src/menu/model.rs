@@ -203,6 +203,8 @@ pub struct MenuModel {
     pub renderer_auto: bool,
     /// Name of a level received from someone else.
     pub shared_level: Option<String>,
+    /// Playing the received level would end a game in progress.
+    pub shared_warns: bool,
 }
 
 impl MenuModel {
@@ -236,6 +238,7 @@ impl MenuModel {
             reduce_motion: false,
             renderer_auto: false,
             shared_level: None,
+            shared_warns: false,
         }
     }
 }

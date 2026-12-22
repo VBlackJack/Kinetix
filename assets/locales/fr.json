@@ -135,6 +135,7 @@
       }
     },
     "shared": {
+      "paused": "Votre partie est en pause. Jouer ce niveau y mettra fin.",
       "title": "QUELQU'UN VOUS A PARTAGÉ UN NIVEAU",
       "bricks": "{count} BRIQUES",
       "level_name": "NIVEAU PARTAGÉ",
