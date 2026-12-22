@@ -15,6 +15,10 @@
  */
 
 mod audio;
+// Nothing calls the output yet: the next commit wires it and removes this allow.
+#[cfg(windows)]
+#[allow(dead_code)]
+mod audio_out;
 mod dev;
 mod editor_input;
 mod effects;
