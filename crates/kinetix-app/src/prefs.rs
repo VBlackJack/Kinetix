@@ -17,9 +17,10 @@
 //! Choices kept beside the older settings, in a document of their own: the renderer mode and the
 //! volume levels.
 
+use kinetix_core::i18n::Language;
 use serde_json::{json, Value};
 
-use crate::menu::VOLUME_MAX;
+use crate::menu::{MenuAction, VOLUME_MAX};
 use crate::storage::{
     load_document, open_envelope, save_document, Doc, Envelope, LoadError, NewerVersion, SaveError,
     StoredDocument,
@@ -78,6 +79,54 @@ pub fn next_renderer(auto: bool, forced: usize, count: usize) -> (bool, usize) {
     }
 }
 
+/// A change of the settings, which the Options page offers on the title and in pause alike.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Setting {
+    Language(Language),
+    /// Preview of the next renderer.
+    NextRenderer,
+    /// The renderer page was left.
+    KeepRenderer,
+    ToggleSfx,
+    ToggleMusic,
+    SfxVolume(u8),
+    MusicVolume(u8),
+    ReduceMotion,
+    NextTrail,
+}
+
+/// The setting a menu action changes, `None` for every other action. Exhaustive, so that a new
+/// action has to be sorted here.
+pub fn setting(action: MenuAction) -> Option<Setting> {
+    Some(match action {
+        MenuAction::SetLanguage(language) => Setting::Language(language),
+        MenuAction::CycleRenderer => Setting::NextRenderer,
+        MenuAction::PersistRenderer => Setting::KeepRenderer,
+        MenuAction::ToggleSfx => Setting::ToggleSfx,
+        MenuAction::ToggleMusic => Setting::ToggleMusic,
+        MenuAction::SetSfxVolume(volume) => Setting::SfxVolume(volume),
+        MenuAction::SetMusicVolume(volume) => Setting::MusicVolume(volume),
+        MenuAction::ToggleReduceMotion => Setting::ReduceMotion,
+        MenuAction::CycleTrail => Setting::NextTrail,
+        MenuAction::None
+        | MenuAction::StartSector(_)
+        | MenuAction::StartSatisfaction(_)
+        | MenuAction::OpenEditor
+        | MenuAction::PlayLibrary(_)
+        | MenuAction::DeleteLibrary(_)
+        | MenuAction::Continue
+        | MenuAction::StartDaily
+        | MenuAction::ShareDaily
+        | MenuAction::PlayShared
+        | MenuAction::SaveShared
+        | MenuAction::DismissShared
+        | MenuAction::Resume
+        | MenuAction::Restart
+        | MenuAction::QuitToTitle
+        | MenuAction::QuitApp => return None,
+    })
+}
+
 impl StoredDocument for Prefs {
     const DOC: Doc = Doc::Prefs;
 
@@ -121,6 +170,7 @@ impl StoredDocument for Prefs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::menu::{page_layout, Activation, MenuModel, PageId, TrailInfo};
 
     #[test]
     fn without_a_stored_choice_only_the_default_theme_becomes_auto() {
@@ -145,6 +195,30 @@ mod tests {
             seen.push(state);
         }
         assert_eq!(seen, [(false, 0), (false, 1), (false, 2), (true, 2)]);
+    }
+
+    #[test]
+    fn every_action_of_the_options_page_is_a_setting() {
+        let mut model = MenuModel::empty();
+        model.sfx_volume = Some(50);
+        model.music_volume = Some(50);
+        model.trail = Some(TrailInfo {
+            name: "Ember".to_owned(),
+            has_other: true,
+        });
+        let layout = page_layout(PageId::Options, &model, 0);
+        let actions: Vec<MenuAction> = layout
+            .widgets
+            .iter()
+            .filter_map(|widget| match widget.activation {
+                Activation::Emit(action) => Some(action),
+                _ => None,
+            })
+            .collect();
+        assert!(actions.contains(&MenuAction::CycleTrail), "{actions:?}");
+        for action in actions.into_iter().chain([MenuAction::PersistRenderer]) {
+            assert!(setting(action).is_some(), "{action:?}");
+        }
     }
 
     #[test]

@@ -51,6 +51,7 @@ use kinetix_app::menu::{
 };
 use kinetix_app::persistence::{load_progress, load_settings, save_settings, Settings};
 use kinetix_app::play_source::PlaySource;
+use kinetix_app::prefs::{setting, Setting};
 use kinetix_app::satisfaction::{level_names, satisfaction_levels as combined_satisfaction_levels};
 use kinetix_app::shared_level::{from_fragment, SharedOffer};
 use kinetix_core::config::{GameConfig, LevelPack, ThemeRegistry};
@@ -140,6 +141,8 @@ struct SettingsContext<'a> {
     lang: &'a mut Language,
     theme_idx: &'a mut usize,
     theme_count: usize,
+    /// Campaign sectors, over which the medals that unlock trails are counted.
+    sectors: usize,
     sfx: &'a mut SoundBank,
     reduce_motion: &'a mut bool,
     profile: &'a mut Profile,
@@ -162,27 +165,30 @@ fn save_choices(ctx: &mut SettingsContext) {
 /// Performs the settings actions (language, renderer, sound, music). Returns false when
 /// `action` is not a settings action, so the caller handles it.
 fn apply_settings_action(action: MenuAction, ctx: &mut SettingsContext) -> bool {
-    match action {
-        MenuAction::SetLanguage(language) => {
+    let Some(setting) = setting(action) else {
+        return false;
+    };
+    match setting {
+        Setting::Language(language) => {
             *ctx.lang = language;
             set_document_lang(language == Language::Fr);
             save_choices(ctx);
         }
-        MenuAction::CycleRenderer => {
+        Setting::NextRenderer => {
             ctx.profile.cycle_renderer(ctx.theme_idx, ctx.theme_count);
             save_choices(ctx);
         }
-        MenuAction::PersistRenderer => save_choices(ctx),
-        MenuAction::ToggleSfx => {
+        Setting::KeepRenderer => save_choices(ctx),
+        Setting::ToggleSfx => {
             ctx.sfx.muted = !ctx.sfx.muted;
             persist_audio_settings(ctx.sfx, *ctx.reduce_motion);
         }
-        MenuAction::ToggleMusic => {
+        Setting::ToggleMusic => {
             ctx.sfx.music_enabled = !ctx.sfx.music_enabled;
             persist_audio_settings(ctx.sfx, *ctx.reduce_motion);
         }
         // Zero is muted: the level stays, for the mute keys to come back to it.
-        MenuAction::SetSfxVolume(volume) => {
+        Setting::SfxVolume(volume) => {
             if volume > 0 {
                 ctx.sfx.sfx_volume = volume;
             }
@@ -191,7 +197,7 @@ fn apply_settings_action(action: MenuAction, ctx: &mut SettingsContext) -> bool 
             persist_audio_settings(ctx.sfx, *ctx.reduce_motion);
             ctx.profile.save_prefs(ctx.sfx);
         }
-        MenuAction::SetMusicVolume(volume) => {
+        Setting::MusicVolume(volume) => {
             if volume > 0 {
                 ctx.sfx.music_volume = volume;
             }
@@ -200,11 +206,16 @@ fn apply_settings_action(action: MenuAction, ctx: &mut SettingsContext) -> bool 
             persist_audio_settings(ctx.sfx, *ctx.reduce_motion);
             ctx.profile.save_prefs(ctx.sfx);
         }
-        MenuAction::ToggleReduceMotion => {
+        Setting::ReduceMotion => {
             *ctx.reduce_motion = !*ctx.reduce_motion;
             persist_audio_settings(ctx.sfx, *ctx.reduce_motion);
         }
-        _ => return false,
+        Setting::NextTrail => {
+            let medals = ctx
+                .profile
+                .medal_total(ctx.sectors, ctx.world.max_unlocked_level);
+            ctx.profile.cycle_trail(medals);
+        }
     }
     true
 }
@@ -772,6 +783,7 @@ async fn main() {
                         lang: &mut lang,
                         theme_idx: &mut theme_idx,
                         theme_count: theme_reg.themes.len(),
+                        sectors: level_pack.levels.len(),
                         sfx: &mut sfx,
                         reduce_motion: &mut reduce_motion,
                         profile: &mut profile,
@@ -830,11 +842,6 @@ async fn main() {
                                 Err(_) => LibraryOutcome::Missing,
                             };
                             effects.push_library_toast(i18n, theme, &outcome);
-                        }
-                        MenuAction::CycleTrail => {
-                            let medals = profile
-                                .medal_total(level_pack.levels.len(), world.max_unlocked_level);
-                            profile.cycle_trail(medals);
                         }
                         MenuAction::PlayShared => {
                             if let Some(offer) = &shared_offer {
@@ -1018,6 +1025,7 @@ async fn main() {
                             lang: &mut lang,
                             theme_idx: &mut theme_idx,
                             theme_count: theme_reg.themes.len(),
+                            sectors: level_pack.levels.len(),
                             sfx: &mut sfx,
                             reduce_motion: &mut reduce_motion,
                             profile: &mut profile,
