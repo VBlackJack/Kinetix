@@ -66,7 +66,6 @@ const COMPACT_PAGE_W: f32 = 150.0;
 const LANDSCAPE_LEFT_SHARE: f32 = 0.5;
 /// The progress strip of a landscape Home sits low on the right, under the painted subject.
 const LANDSCAPE_STRIP_W: f32 = 460.0;
-const LANDSCAPE_STRIP_BUTTON_W: f32 = 150.0;
 const STRIP_BUTTON_W: f32 = 230.0;
 const STRIP_H: f32 = 124.0;
 /// Height the next trail line and its bar add to a progress strip.
@@ -465,7 +464,7 @@ fn home_desktop(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
         y += HOME_ROW_H + HOME_GAP;
     }
     let area = UiRect::new(HOME_LEFT_X, y, HOME_LEFT_W, strip_h);
-    progress_strip(layout, space, model, area, STRIP_BUTTON_W);
+    progress_strip(layout, space, model, area, Some(STRIP_BUTTON_W));
 }
 
 fn home_landscape(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
@@ -519,14 +518,19 @@ fn home_landscape(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
     }
 
     let strip_w = (space.w - MARGIN - (MARGIN + left_w + gap)).min(LANDSCAPE_STRIP_W);
-    let strip_h = strip_height(model, STRIP_H.max(space.tap + 2.0 * gap));
+    let button_h = if model.achievements.is_empty() {
+        0.0
+    } else {
+        stacked_button_h(space) + gap
+    };
+    let strip_h = strip_height(model, STRIP_H.max(space.tap + 2.0 * gap)) + button_h;
     let area = UiRect::new(
         space.w - MARGIN - strip_w,
         space.h - MARGIN - strip_h,
         strip_w,
         strip_h,
     );
-    progress_strip(layout, space, model, area, LANDSCAPE_STRIP_BUTTON_W);
+    progress_strip(layout, space, model, area, None);
 }
 
 fn home_portrait(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
@@ -559,7 +563,7 @@ fn home_portrait(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
         space,
         model,
         UiRect::new(column.x, y, column.w, strip_h),
-        STRIP_BUTTON_W,
+        Some(STRIP_BUTTON_W),
     );
     y += strip_h + gap;
     if let Some(w) = primary_widget(model, UiRect::new(column.x, y, column.w, primary_h)) {
@@ -650,6 +654,11 @@ fn achievements_widget(model: &MenuModel, rect: UiRect, size: u16) -> Widget {
     w
 }
 
+/// Height of an achievements button set under the lines of a narrow strip.
+fn stacked_button_h(space: &Space) -> f32 {
+    space.tap.max(52.0)
+}
+
 /// Height of a progress strip whose medal lines take `lines_h`.
 fn strip_height(model: &MenuModel, lines_h: f32) -> f32 {
     match model.progress.next_trail {
@@ -663,19 +672,24 @@ fn progress_strip(
     space: &Space,
     model: &MenuModel,
     area: UiRect,
-    button: f32,
+    side_button_w: Option<f32>,
 ) {
     const PAD: f32 = 18.0;
     layout.decor.push(Decor::Card(area));
-    let button_w = if model.achievements.is_empty() {
-        0.0
+    // Without a width to sit beside the lines, the button takes a row under them.
+    let has_button = !model.achievements.is_empty();
+    let button_w = side_button_w
+        .filter(|_| has_button)
+        .map_or(0.0, |w| w + PAD);
+    let below_h = if has_button && side_button_w.is_none() {
+        stacked_button_h(space) + space.gap
     } else {
-        button + PAD
+        0.0
     };
     let x = area.x + PAD;
     let w = area.w - 2.0 * PAD - button_w;
     let trail_h = strip_height(model, 0.0);
-    let lines_h = area.h - trail_h;
+    let lines_h = area.h - trail_h - below_h;
     let line_h = lines_h / 3.0;
     let at = |row: f32| area.y + line_h * row + line_h * 0.5 + SIZE_CONTROLS as f32 * 0.35;
     if model.progress.medals_available > 0 {
@@ -729,15 +743,28 @@ fn progress_strip(
             frac: trail.have as f32 / trail.need.max(1) as f32,
         });
     }
-    if !model.achievements.is_empty() {
-        let h = space.tap.max(72.0);
-        let rect = UiRect::new(
-            area.x + area.w - PAD - button,
-            // Beside the two medal lines, so that the lines below keep the whole width.
-            area.y + (line_h * 2.0 - h).max(0.0) * 0.5,
-            button,
-            h,
-        );
+    if has_button {
+        let rect = match side_button_w {
+            Some(button) => {
+                let h = space.tap.max(72.0);
+                UiRect::new(
+                    area.x + area.w - PAD - button,
+                    // Beside the two medal lines, so that the lines below keep the whole width.
+                    area.y + (line_h * 2.0 - h).max(0.0) * 0.5,
+                    button,
+                    h,
+                )
+            }
+            None => {
+                let h = stacked_button_h(space);
+                UiRect::new(
+                    area.x + PAD,
+                    area.y + area.h - h - space.gap,
+                    area.w - 2.0 * PAD,
+                    h,
+                )
+            }
+        };
         layout
             .widgets
             .push(achievements_widget(model, rect, SIZE_CONTROLS));
