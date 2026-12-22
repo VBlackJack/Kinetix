@@ -128,6 +128,25 @@ pub(crate) fn live_campaign_sector(
         .then_some(world.current_level_idx)
 }
 
+/// Whether a game or a drawn board waits behind the menus, so that playing something else would
+/// lose it: any started board that has not ended, a campaign run that goes on to its next sector,
+/// and any board drawn in the editor, played or not.
+pub(crate) fn kept_behind_menus(
+    board_started: bool,
+    run_started: bool,
+    source: PlaySource,
+    session_snapshot: bool,
+    world: &GameWorld,
+    campaign_len: usize,
+) -> bool {
+    if source == PlaySource::EditorTest {
+        return session_snapshot || !world.bricks.is_empty();
+    }
+    let unfinished = matches!(world.status, SessionStatus::Playing | SessionStatus::Paused);
+    board_started
+        && (unfinished || live_campaign_sector(run_started, source, world, campaign_len).is_some())
+}
+
 /// Takes a live run up again from the title: a paused one plays, anything else is left as it is.
 pub(crate) fn resume_live_run(world: &mut GameWorld) {
     if world.status == SessionStatus::Paused {
@@ -2055,5 +2074,36 @@ mod tests {
         let mut shared = None;
         let page = page_after_board(PageId::Shared, &session, &mut shared, &config, &pack.levels);
         assert_eq!((page, shared), (PageId::Home, None));
+    }
+
+    #[test]
+    fn every_unfinished_or_drawn_board_is_kept_behind_the_menus() {
+        let config: GameConfig = serde_json::from_str(RAW_GAME_CONFIG).expect("config");
+        let pack: LevelPack = serde_json::from_str(RAW_LEVELS).expect("levels");
+        let len = pack.levels.len();
+        let mut world = GameWorld::new(config, &pack.levels);
+        world.status = SessionStatus::Paused;
+        for source in [
+            PlaySource::Campaign,
+            PlaySource::Daily { day: 1 },
+            PlaySource::Satisfaction,
+            PlaySource::Library(1),
+            PlaySource::Shared,
+        ] {
+            assert!(
+                kept_behind_menus(true, false, source, false, &world, len),
+                "{source:?}"
+            );
+            assert!(!kept_behind_menus(false, false, source, false, &world, len));
+        }
+        // A drawn board that was never played, then an empty one.
+        let editor = PlaySource::EditorTest;
+        assert!(kept_behind_menus(false, false, editor, false, &world, len));
+        world.clear_bricks();
+        assert!(!kept_behind_menus(true, false, editor, false, &world, len));
+        assert!(kept_behind_menus(true, false, editor, true, &world, len));
+        world.status = SessionStatus::GameOver;
+        let source = PlaySource::Satisfaction;
+        assert!(!kept_behind_menus(true, false, source, false, &world, len));
     }
 }

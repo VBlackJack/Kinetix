@@ -81,8 +81,8 @@ use render::{
 use resume::{mask_restart_confirm, resume_mask_for, MenuPlay};
 use session::{
     advance_after_victory, apply_session_pause_action, delete_library_level, enter_editor,
-    level_label, live_campaign_sector, page_after_board, restart_current, resume_live_run,
-    save_board_to_library, start_daily, start_editor_test, start_library_level,
+    kept_behind_menus, level_label, live_campaign_sector, page_after_board, restart_current,
+    resume_live_run, save_board_to_library, start_daily, start_editor_test, start_library_level,
     start_run_from_title, start_satisfaction, start_shared_level, sync_progress, victory_continues,
     victory_outcome, LibraryOutcome, PauseOutcome, RestartOutcome, SaveTracker, Session,
     VictoryOutcome,
@@ -555,15 +555,14 @@ async fn main() {
             };
             let editor_test = session.source == PlaySource::EditorTest;
             // What Continue or Tab would take up again from the menus.
-            let resumable = board_started
-                && (editor_test
-                    || live_campaign_sector(
-                        campaign_run_started,
-                        session.source,
-                        &world,
-                        level_pack.levels.len(),
-                    )
-                    .is_some());
+            let resumable = kept_behind_menus(
+                board_started,
+                campaign_run_started,
+                session.source,
+                session.editor_snapshot.is_some(),
+                &world,
+                level_pack.levels.len(),
+            );
             if let Some(showing) = present(place, editor_test, resumable) {
                 if screen == AppScreen::InGame && world.status == SessionStatus::Playing {
                     world.status = SessionStatus::Paused;
