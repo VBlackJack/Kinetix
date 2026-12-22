@@ -88,7 +88,11 @@ cargo run --release -p kinetix-levelforge -- simulate
 
 ## Sound, Save Data, and Campaign Migration
 
-Sound is web-only for now: native builds are silent. Progress (high score, unlocked sectors, theme, language, sound settings) is saved on every platform: in the browser storage on the web (16-bit sector unlock packing), and in a `progress.json` file on native builds:
+The web and Windows builds have the same effects and music; the macOS and Linux builds stay silent. The sound is synthesized by the game: there is no audio file. On Windows it stops while the window is not in front, and it follows the default output of Windows, for instance a headset plugged in during a run.
+
+No sound? Press `M` (effects) and `B` (music), or look at the volumes in the options: a choice made in an earlier, silent version was saved. Set the environment variable `KINETIX_NO_SOUND=1` to start the game without opening the audio output.
+
+Progress (high score, unlocked sectors, theme, language, sound settings) is saved on every platform: in the browser storage on the web (16-bit sector unlock packing), and in a `progress.json` file on native builds:
 
 - Windows: `%APPDATA%\Kinetix\progress.json`
 - macOS: `$HOME/Library/Application Support/Kinetix/progress.json`
@@ -104,4 +108,5 @@ Levels saved from the editor live next to it in `library.json` on native builds 
 
 - Code: Apache License 2.0 ([`LICENSE`](LICENSE)) - Copyright 2026 Julien Bombled.
 - Bundled `vendor/macroquad`: macroquad 0.4.16 (MIT OR Apache-2.0) with the upstream fix for its glyph atlas overflow on WebAssembly, applied through `[patch.crates-io]` until a fixed release ships. See [`vendor/macroquad/PATCH.md`](vendor/macroquad/PATCH.md).
+- Audio output of the Windows build: [`cpal`](https://github.com/RustAudio/cpal) (Apache-2.0).
 - UI font: Barlow, under the SIL Open Font License 1.1 ([`assets/fonts/OFL.txt`](assets/fonts/OFL.txt)).
