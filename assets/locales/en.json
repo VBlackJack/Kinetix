@@ -19,7 +19,7 @@
         "continue": "CONTINUE"
       },
       "daily": {
-        "done": "DONE TODAY - STREAK {count}",
+        "done": "DONE - STREAK {count}",
         "streak": "STREAK {count}"
       },
       "continue_line": "Sector {number} - {name}",

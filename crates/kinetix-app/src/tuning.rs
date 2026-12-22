@@ -335,9 +335,14 @@ pub const HAZARD_RIM_COLOR: Color = Color::new(0.0, 0.0, 0.0, 0.6);
 pub const UI_FONT_SIZES: [u16; 14] = [14, 16, 17, 21, 22, 23, 24, 26, 28, 29, 30, 32, 34, 48];
 
 // ---- Cosmetic ball trails ----
-pub const TRAIL_ALPHA: f32 = 0.7;
-pub const TRAIL_COMET_WIDTH: f32 = 1.5;
-pub const TRAIL_SPARKS_PER_POINT: usize = 2;
+pub const TRAIL_ALPHA: f32 = 0.9;
+/// Widths and sizes below are shares of the ball radius.
+pub const TRAIL_WIDTH: f32 = 1.4;
+pub const TRAIL_COMET_CORE: f32 = 0.35;
+pub const TRAIL_SPARK_SIZE: f32 = 0.7;
+pub const TRAIL_SPARK_SPREAD: f32 = 1.8;
+pub const TRAIL_COMET_WIDTH: f32 = 1.9;
+pub const TRAIL_SPARKS_PER_POINT: usize = 3;
 pub const TRAIL_SPARK_SPEED: f32 = 30.0;
 pub const TRAIL_PRISM_SPEED: f32 = 12.0;
 pub const TRAIL_JITTER_STEP: f32 = 12.9898;

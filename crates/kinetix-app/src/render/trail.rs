@@ -86,15 +86,21 @@ pub(crate) fn draw_trail(points: &[(f32, f32)], radius: f32, theme_glow: Color, 
         };
         color.a *= t2 * TRAIL_ALPHA;
         match def.style {
-            TrailStyle::Ribbon => segment(from, to, radius * t1, radius * t2, color),
-            TrailStyle::Prism => {
-                segment(from, to, radius * t1 * 1.2, radius * t2 * 1.2, color);
+            TrailStyle::Ribbon | TrailStyle::Prism => {
+                let width = TRAIL_WIDTH * radius;
+                segment(from, to, width * t1, width * t2, color);
             }
             TrailStyle::Comet => {
                 let width = TRAIL_COMET_WIDTH * radius;
                 segment(from, to, width * t1 * t1, width * t2 * t2, color);
                 let core = Color::new(1.0, 1.0, 1.0, color.a);
-                segment(from, to, radius * 0.25 * t1, radius * 0.25 * t2, core);
+                segment(
+                    from,
+                    to,
+                    radius * TRAIL_COMET_CORE * t1,
+                    radius * TRAIL_COMET_CORE * t2,
+                    core,
+                );
             }
             TrailStyle::Sparks => {
                 // The points move along the trail, so a spark keeps its place on the path.
@@ -102,8 +108,8 @@ pub(crate) fn draw_trail(points: &[(f32, f32)], radius: f32, theme_glow: Color, 
                 color.a = (color.a * 1.6).min(1.0);
                 for k in 0..TRAIL_SPARKS_PER_POINT {
                     let offset = vec2(jitter(seed * 3 + k), jitter(seed * 7 + k + 1));
-                    let at = to + offset * radius * 1.3 * (1.2 - t2);
-                    draw_circle(at.x, at.y, radius * 0.45 * t2, color);
+                    let at = to + offset * radius * TRAIL_SPARK_SPREAD * (1.2 - t2);
+                    draw_circle(at.x, at.y, radius * TRAIL_SPARK_SIZE * t2.sqrt(), color);
                 }
             }
         }
