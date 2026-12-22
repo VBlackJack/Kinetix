@@ -224,6 +224,52 @@ fn block(ctx: &HudContext, column: Rect, y: f32, label: &str, value: &str) -> f3
     y + TOUCH_BLOCK_H
 }
 
+/// One line of text under the statistics of the left column.
+#[derive(Debug, PartialEq)]
+struct Caption {
+    text: String,
+    baseline: f32,
+    /// A line of the board name, as opposed to the mode label.
+    is_name: bool,
+}
+
+/// The mode label, then the board name, wrapped to `room` and laid out downwards from `y`. The
+/// name starts a full line under the label and stops where the column ends.
+fn column_captions(
+    mode: Option<&str>,
+    name: &str,
+    y: f32,
+    bottom: f32,
+    room: f32,
+    measure: impl Fn(&str) -> f32,
+) -> Vec<Caption> {
+    let mut captions = Vec::new();
+    let mut y = y;
+    for text in mode.map_or_else(Vec::new, |label| wrap_text(label, room, &measure)) {
+        y += TOUCH_LABEL_DY;
+        captions.push(Caption {
+            text,
+            baseline: y,
+            is_name: false,
+        });
+    }
+    if !captions.is_empty() {
+        y += TOUCH_LABEL_DY;
+    }
+    for text in wrap_text(name, room, &measure) {
+        if y + TOUCH_LABEL_DY > bottom {
+            break;
+        }
+        captions.push(Caption {
+            text,
+            baseline: y,
+            is_name: true,
+        });
+        y += TOUCH_LABEL_DY;
+    }
+    captions
+}
+
 fn side_columns(ctx: &HudContext, left: Rect, right: Rect) {
     panel(ctx, left);
     panel(ctx, right);
@@ -244,42 +290,33 @@ fn side_columns(ctx: &HudContext, left: Rect, right: Rect) {
         ctx.i18n.t("hud.high_score"),
         &ctx.best.to_string(),
     );
-    match ctx.heading {
+    let mode = match ctx.heading {
         Heading::Sector(number) => {
             y = block(ctx, left, y, ctx.i18n.t("hud.level"), &number.to_string());
+            None
         }
-        Heading::Mode(key) => {
-            let room = left.w - 2.0 * TOUCH_HUD_PAD;
-            for line in wrap_text(ctx.i18n.t(key), room, |s| {
-                text_width(ctx.font, s, TOUCH_TEXT_MIN_SIZE)
-            }) {
-                let cx = left.x + left.w * 0.5;
-                let base = y + TOUCH_LABEL_DY;
-                txt_centered(ctx.font, &line, cx, base, TOUCH_TEXT_MIN_SIZE, muted(ctx));
-                y += TOUCH_LABEL_DY;
-            }
-        }
-        Heading::None => {}
-    }
-    // The sector name under its number, wrapped to what is left of the column.
+        Heading::Mode(key) => Some(ctx.i18n.t(key)),
+        Heading::None => None,
+    };
     let room = left.w - 2.0 * TOUCH_HUD_PAD;
-    let lines = wrap_text(ctx.level_name, room, |s| {
+    let captions = column_captions(mode, ctx.level_name, y, left.y + left.h, room, |s| {
         text_width(ctx.font, s, TOUCH_TEXT_MIN_SIZE)
     });
-    for line in lines {
-        if y + TOUCH_LABEL_DY > left.y + left.h {
-            break;
-        }
-        let size = fit_ui_size(
-            ctx.font,
-            &line,
-            TOUCH_TEXT_MIN_SIZE,
-            TOUCH_TEXT_MIN_SIZE,
-            room,
-        );
-        let acc = rgba(ctx.theme.text_accent);
-        txt_centered(ctx.font, &line, left.x + left.w * 0.5, y, size, acc);
-        y += TOUCH_LABEL_DY;
+    for caption in captions {
+        let cx = left.x + left.w * 0.5;
+        let (size, color) = if caption.is_name {
+            let size = fit_ui_size(
+                ctx.font,
+                &caption.text,
+                TOUCH_TEXT_MIN_SIZE,
+                TOUCH_TEXT_MIN_SIZE,
+                room,
+            );
+            (size, rgba(ctx.theme.text_accent))
+        } else {
+            (TOUCH_TEXT_MIN_SIZE, muted(ctx))
+        };
+        txt_centered(ctx.font, &caption.text, cx, caption.baseline, size, color);
     }
 
     let cx = right.x + right.w * 0.5;
@@ -511,7 +548,14 @@ pub(crate) fn draw_touch_hud(ctx: &HudContext, state: &mut HudState, screen: &To
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::render::boss::boss_display_name;
+    use crate::render::hud::hud_heading;
     use crate::render::in_game_letterbox;
+    use crate::tests::{catalogs, text_width};
+    use crate::{RAW_FONT, RAW_LEVELS};
+    use kinetix_app::play_source::PlaySource;
+    use kinetix_app::satisfaction::{level_names, satisfaction_levels};
+    use kinetix_core::config::{LevelPack, MAX_LEVEL_NAME_LEN};
 
     #[test]
     fn the_hud_never_covers_the_arena_or_the_fullscreen_corner() {
@@ -542,5 +586,75 @@ mod tests {
                 assert!(!r.overlaps(&corner), "{sw}x{sh}: {r:?} covers the corner");
             }
         }
+    }
+
+    #[test]
+    fn the_mode_label_and_the_board_name_never_overlap() {
+        let face = ttf_parser::Face::parse(RAW_FONT, 0).expect("valid font");
+        let campaign: LevelPack = serde_json::from_str(RAW_LEVELS).expect("levels");
+        let satisfaction = satisfaction_levels();
+        // A library board is named by the player, up to the length limit.
+        let typed: String = "WW ".chars().cycle().take(MAX_LEVEL_NAME_LEN).collect();
+        let names: Vec<&str> = level_names(&campaign)
+            .into_iter()
+            .chain(level_names(&satisfaction))
+            .chain([typed.as_str()])
+            .map(|name| boss_display_name(name, name))
+            .collect();
+        let sources = [
+            PlaySource::Campaign,
+            PlaySource::Daily { day: 1 },
+            PlaySource::Satisfaction,
+            PlaySource::Library(0),
+            PlaySource::Shared,
+            PlaySource::EditorTest,
+        ];
+        let mut columns = 0;
+        for (sw, sh) in [
+            (568.0_f32, 320.0_f32),
+            (667.0, 375.0),
+            (740.0, 420.0),
+            (844.0, 390.0),
+            (932.0, 430.0),
+            (1024.0, 768.0),
+            (1280.0, 800.0),
+        ] {
+            let (s, ox, oy) = in_game_letterbox(sw, sh, 1920.0, 1080.0, true);
+            let arena = Rect::new(ox, oy, 1920.0 * s, 1080.0 * s);
+            let screen = TouchScreen {
+                sw,
+                sh,
+                arena,
+                deck_top: arena.y + arena.h,
+            };
+            let HudPlacement::Sides { left, .. } = placement(&screen) else {
+                continue;
+            };
+            columns += 1;
+            let room = left.w - 2.0 * TOUCH_HUD_PAD;
+            for (code, i18n) in catalogs() {
+                for source in sources {
+                    // Score and best, then the sector number on campaign boards.
+                    let (mode, blocks) = match hud_heading(source, 1) {
+                        Heading::Sector(_) => (None, 3.0),
+                        Heading::Mode(key) => (Some(i18n.t(key)), 2.0),
+                        Heading::None => (None, 2.0),
+                    };
+                    let y = left.y + TOUCH_HUD_INNER + blocks * TOUCH_BLOCK_H;
+                    for name in &names {
+                        let captions = column_captions(mode, name, y, left.y + left.h, room, |s| {
+                            text_width(&face, s, f32::from(TOUCH_TEXT_MIN_SIZE))
+                        });
+                        let at = format!("{code} {sw}x{sh} {source:?} {name}");
+                        assert!(captions.iter().any(|c| c.is_name), "{at}: no name");
+                        for pair in captions.windows(2) {
+                            let gap = pair[1].baseline - pair[0].baseline;
+                            assert!(gap >= TOUCH_LABEL_DY - 0.01, "{at}: {pair:?}");
+                        }
+                    }
+                }
+            }
+        }
+        assert!(columns >= 3, "only {columns} canvases have side columns");
     }
 }
