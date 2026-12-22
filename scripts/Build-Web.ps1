@@ -176,6 +176,12 @@ New-Item -ItemType Directory -Path $DistDir -Force | Out-Null
 Copy-Item (Get-MiniquadGlJs) -Destination (Join-Path $DistDir "gl.js") -Force
 Copy-Item $WasmPath -Destination (Join-Path $DistDir "$AppPackage.wasm") -Force
 
+# Painted art is downloaded by the game on demand; the files are optional.
+if (Test-Path -LiteralPath "assets\art") {
+    $ArtDir = New-Item -ItemType Directory -Path (Join-Path $DistDir "art") -Force
+    Get-ChildItem -LiteralPath "assets\art" -Filter *.png | Copy-Item -Destination $ArtDir -Force
+}
+
 # Cache busting: stamp the dist copy of index.html with a hash of the wasm (source stays untouched).
 $BuildId = (Get-FileHash -LiteralPath (Join-Path $DistDir "$AppPackage.wasm") -Algorithm SHA256).Hash.Substring(0, $BuildIdLength)
 $HtmlText = [System.IO.File]::ReadAllText((Join-Path $PWD "web\index.html"))

@@ -32,9 +32,6 @@ pub(crate) struct TouchOverlayContext<'a> {
     pub(crate) theme: &'a ThemeDef,
     pub(crate) i18n: &'a I18nCatalog,
     pub(crate) font: &'a Font,
-    pub(crate) sw: f32,
-    pub(crate) view_oy: f32,
-    pub(crate) level_number: usize,
 }
 
 pub(crate) fn draw_touch_button(
@@ -77,48 +74,6 @@ pub(crate) fn draw_touch_overlay(ctx: &TouchOverlayContext) {
     let border = rgba(ctx.theme.border_color);
     let bg = Color::new(0.04, 0.05, 0.11, 0.78);
     let active_bg = Color::new(acc.r, acc.g, acc.b, 0.25);
-
-    if ctx.view_oy >= MOBILE_TOP_BAR_MIN_H {
-        let bar_h = (ctx.view_oy - 8.0).clamp(32.0, 44.0);
-        draw_rounded_rect(
-            TOUCH_UI_PAD,
-            4.0,
-            ctx.sw - TOUCH_UI_PAD * 2.0,
-            bar_h,
-            8.0,
-            bg,
-        );
-        let vortex_pct = ((ctx.world.vortex_energy / ctx.world.config.gameplay.vortex_max_energy)
-            .clamp(0.0, 1.0)
-            * 100.0)
-            .round() as u32;
-        let summary = format!(
-            "{}: {} | {}: {} | {} {} | {}: {}%",
-            ctx.i18n.t("hud.score"),
-            ctx.world.score,
-            ctx.i18n.t("hud.lives"),
-            ctx.world.lives,
-            ctx.i18n.t("hud.level"),
-            ctx.level_number,
-            ctx.i18n.t("hud.vortex"),
-            vortex_pct
-        );
-        let size = fit_font_size(
-            |s| measure_text(&summary, Some(ctx.font), s, 1.0).width,
-            MOBILE_FONT_SIZE,
-            BADGE_FONT_SIZE_MIN,
-            (ctx.sw - TOUCH_UI_PAD * 4.0).max(80.0),
-        );
-        let dims = measure_text(&summary, Some(ctx.font), size, 1.0);
-        txt(
-            ctx.font,
-            &summary,
-            (ctx.sw - dims.width) * 0.5,
-            4.0 + (bar_h + dims.height) * 0.5,
-            size,
-            pri,
-        );
-    }
 
     let pad_border = if ctx.deck_state.drag_touch_id.is_some() {
         acc

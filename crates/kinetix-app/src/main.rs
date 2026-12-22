@@ -54,11 +54,17 @@ use kinetix_core::level_code::LevelCodeError;
 use kinetix_core::physics::{BrickKind, GameEvent, GameWorld, SessionStatus};
 use macroquad::prelude::*;
 use render::arena::{
-    draw_arena_background, draw_backdrop, draw_balls, draw_boss_and_hazards, draw_bricks,
-    draw_capsules, draw_paddle_and_lasers,
+    draw_arena_background, draw_balls, draw_bricks, draw_capsules, draw_hazards,
+    draw_paddle_and_lasers,
 };
-use render::hud::{draw_dev_panel, draw_hud, HudContext};
+use render::backdrop::{draw_backdrop, ArtScene, Backdrop, BackdropArt};
+use render::boss::{boss_display_name, draw_boss, BossView};
+use render::hud::{
+    draw_dev_panel, draw_hud, draw_touch_hud, HudContext, HudState, InputKind, ResultCard,
+    TouchScreen,
+};
 use render::touch::{draw_touch_overlay, TouchOverlayContext};
+use render::world::{worlds as world_looks, BossShape};
 use render::{
     arena_viewport_for_screen, backdrop_camera_target, backdrop_rect_for_layout,
     current_arena_pointer, in_game_letterbox, prewarm_font, screen_to_arena, LETTERBOX_COLOR,
@@ -335,6 +341,8 @@ async fn main() {
 
     let mut events: Vec<GameEvent> = Vec::with_capacity(MAX_EVENTS);
     let mut effects = Effects::new(warp_grid);
+    let mut backdrop_art = BackdropArt::default();
+    let mut hud_state = HudState::default();
 
     let mut last_lock_wanted = false;
     let mut last_resume_mask: Option<u32> = None;
@@ -1026,7 +1034,30 @@ async fn main() {
             backdrop.w + 2.0 * SCREEN_SHAKE_MAX,
             backdrop.h + 2.0 * SCREEN_SHAKE_MAX,
         );
-        draw_backdrop(&world, theme, &neb_mat, &starfield, backdrop_drawn, time);
+        // Campaign world of the board, which picks its painted art and boss look.
+        let campaign_world = level_pack
+            .levels
+            .get(world.current_level_idx)
+            .filter(|_| session.source == PlaySource::Campaign)
+            .map(|level| level.world);
+        backdrop_art.update(
+            match campaign_world {
+                _ if screen == AppScreen::TitleMenu => ArtScene::Title,
+                Some(number) => ArtScene::World(number),
+                None => ArtScene::None,
+            },
+            world.boss.is_some(),
+        );
+        draw_backdrop(&Backdrop {
+            world: &world,
+            theme,
+            nebula: &neb_mat,
+            starfield: &starfield,
+            art: &backdrop_art,
+            view: backdrop_drawn,
+            time,
+            reduce_motion,
+        });
 
         // Dim the bars (screen space) so the playfield stays readable.
         set_default_camera();
@@ -1067,7 +1098,28 @@ async fn main() {
             effects.chromatic_pulse(),
         );
         draw_bricks(&world, theme, &ui_font, time);
-        draw_boss_and_hazards(&world, theme, i18n, &ui_font);
+        let (level_number, level_name) = level_label(
+            session.source,
+            world.current_level_idx,
+            &level_pack.levels,
+            &satisfaction_levels.levels,
+            &library,
+            i18n.t("menu.home.button.editor"),
+        );
+        if let Some(boss) = &world.boss {
+            draw_boss(&BossView {
+                boss,
+                shape: campaign_world
+                    .and_then(|number| world_looks().get(number))
+                    .map_or(BossShape::Warden, |def| def.boss),
+                sprite: backdrop_art.boss_sprite(),
+                name: boss_display_name(level_name, i18n.t("hud.boss")),
+                theme,
+                font: &ui_font,
+                time,
+            });
+        }
+        draw_hazards(&world, theme);
         draw_paddle_and_lasers(&world, theme, time);
 
         gl_use_material(&add_mat);
@@ -1077,25 +1129,24 @@ async fn main() {
 
         // Draw capsules above additive explosions/glows so icons stay 100% crisp and readable
         draw_capsules(&world, i18n, &ui_font, time);
-        let (level_number, level_name) = level_label(
-            session.source,
-            world.current_level_idx,
-            &level_pack.levels,
-            &satisfaction_levels.levels,
-            &library,
-            i18n.t("menu.home.button.editor"),
-        );
         if !menu_visible {
             effects.draw_popups(&ui_font);
         }
-        draw_hud(&HudContext {
+        hud_state.advance(world.combo, raw_dt, reduce_motion);
+        let hud = HudContext {
             victory_outcome: victory_outcome(
                 session.source,
                 &world,
                 level_pack.levels.len(),
                 satisfaction_levels.levels.len(),
             ),
-            touch_mode,
+            input: if touch_mode {
+                InputKind::Touch
+            } else if touch_override_active {
+                InputKind::Keyboard
+            } else {
+                InputKind::Mouse
+            },
             world: &world,
             level_number,
             level_name,
@@ -1104,9 +1155,17 @@ async fn main() {
             lang,
             font: &ui_font,
             editor_mode: screen == AppScreen::Editor,
+            dev_mode: dev_state.active,
             rt_w,
             rt_h,
-        });
+            card: ResultCard::default(),
+            state: &hud_state.clone(),
+        };
+        // Touch screens get their HUD in window space, below; the title has none.
+        let touch_hud = touch_mode && screen == AppScreen::InGame;
+        if !touch_hud && screen != AppScreen::TitleMenu {
+            draw_hud(&hud);
+        }
 
         if menu_visible {
             draw_menu(
@@ -1126,19 +1185,28 @@ async fn main() {
             draw_dev_panel(&dev_state, i18n, theme, &ui_font, level_pack.levels.len());
         }
 
-        if touch_mode && screen == AppScreen::InGame && world.status == SessionStatus::Playing {
+        if touch_hud {
             set_default_camera();
-            draw_touch_overlay(&TouchOverlayContext {
-                layout: &touch_layout,
-                world: &world,
-                deck_state: &touch_deck,
-                theme,
-                i18n,
-                font: &ui_font,
-                sw,
-                view_oy,
-                level_number,
-            });
+            draw_touch_hud(
+                &hud,
+                &mut hud_state,
+                &TouchScreen {
+                    sw,
+                    sh,
+                    arena: arena_rect,
+                    deck_top: touch_layout.deck_rect.y,
+                },
+            );
+            if world.status == SessionStatus::Playing {
+                draw_touch_overlay(&TouchOverlayContext {
+                    layout: &touch_layout,
+                    world: &world,
+                    deck_state: &touch_deck,
+                    theme,
+                    i18n,
+                    font: &ui_font,
+                });
+            }
         }
 
         next_frame().await

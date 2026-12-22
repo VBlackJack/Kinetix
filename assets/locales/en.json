@@ -179,7 +179,21 @@
     "game_over_sub_touch": "Tap to reboot the sector",
     "restart_confirm": "PRESS R AGAIN TO RESTART",
     "sudden_death": "OVERDRIVE LIGHTNING ACTIVE",
-    "portal_warp": "PORTAL WARP!"
+    "portal_warp": "PORTAL WARP!",
+    "victory_sub_keys": "Press SPACE for the next sector",
+    "victory_sub_list_keys": "Press SPACE to return to the list",
+    "victory_sub_editor_keys": "Press SPACE to return to the editor",
+    "game_over_sub_keys": "Press SPACE or R to reboot the sector (TAB for Menu)",
+    "result": {
+      "time": "TIME",
+      "best_time": "BEST TIME",
+      "points": "POINTS",
+      "lives_lost": "LIVES LOST",
+      "new_record": "NEW RECORD!",
+      "medal_new": "NEW!",
+      "medal_owned": "EARNED",
+      "medal_missing": "MISSING"
+    }
   },
   "powerups": {
     "fireball": "FIREBALL (Pierces & Burns)",
@@ -233,7 +247,10 @@
     "modal_copy": "COPY CODE",
     "modal_import": "IMPORT",
     "modal_cancel": "CLOSE",
-    "modal_placeholder": "KTX1:..."
+    "modal_placeholder": "KTX1:...",
+    "launch_hint": "Tap LAUNCH to release the ball. Hold VORTEX to pull it.",
+    "laser_hint": "Tap FIRE to shoot. Hold VORTEX to pull the ball.",
+    "rotate_hint": "Turn your phone sideways for a bigger board"
   },
   "medals": {
     "title": "MEDALS",
