@@ -1288,7 +1288,8 @@ async fn main() {
             draw_dev_panel(&dev_state, i18n, theme, &ui_font, level_pack.levels.len());
         }
 
-        if touch_hud {
+        // The touch HUD sits in window space, on top; it must not cover the pause menu.
+        if touch_hud && !menu_visible {
             set_default_camera();
             draw_touch_hud(
                 &hud,
