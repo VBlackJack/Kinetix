@@ -523,6 +523,36 @@ fn home_desktop(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
     progress_strip(layout, space, model, area, Some(STRIP_BUTTON_W));
 }
 
+/// Places the Home entries column by column in `area`.
+fn push_grid_entries(
+    layout: &mut PageLayout,
+    space: &Space,
+    area: UiRect,
+    entries: Vec<(Label, Option<Label>, Activation)>,
+    cols: usize,
+    row_h: f32,
+) {
+    let grid = Grid::new(space, area, entries.len(), cols, row_h);
+    let rows = grid.rows;
+    let odd = cols == 2 && entries.len() % 2 == 1;
+    for (i, entry) in entries.into_iter().enumerate() {
+        let mut rect = grid.cell(i);
+        // An odd entry ends the first column; it takes the empty cell beside it too.
+        if odd && i + 1 == rows {
+            rect.w = area.w;
+        }
+        push_entry(layout, rect, entry);
+        // Half a column: a smaller size lets a label and its value stack.
+        if let Some(w) = layout
+            .widgets
+            .last_mut()
+            .filter(|w| cols == 2 && w.value.is_some())
+        {
+            w.size = SIZE_SMALL;
+        }
+    }
+}
+
 fn home_landscape(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
     const LOGO_H: f32 = 112.0;
     const PRIMARY_H: f32 = 86.0;
@@ -558,20 +588,7 @@ fn home_landscape(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
         y += primary_step;
     }
     let area = UiRect::new(MARGIN, y, left_w, rows as f32 * (row_h + gap) - gap);
-    let grid = Grid::new(space, area, entries.len(), 2, row_h);
-    let odd = entries.len() % 2 == 1;
-    for (i, entry) in entries.into_iter().enumerate() {
-        let mut rect = grid.cell(i);
-        // An odd entry ends the first column; it takes the empty cell beside it too.
-        if odd && i + 1 == rows {
-            rect.w = area.w;
-        }
-        push_entry(layout, rect, entry);
-        // Half a column: a smaller size lets a label and its value stack.
-        if let Some(w) = layout.widgets.last_mut().filter(|w| w.value.is_some()) {
-            w.size = SIZE_SMALL;
-        }
-    }
+    push_grid_entries(layout, space, area, entries, 2, row_h);
 
     let strip_w = (space.w - MARGIN - (MARGIN + left_w + gap)).min(LANDSCAPE_STRIP_W);
     let button_h = if model.achievements.is_empty() {
@@ -607,10 +624,16 @@ fn home_portrait(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
     } else {
         0.0
     };
-    let count = entries.len() as f32;
-    let room = space.h - MARGIN - LOGO_H - strip_h - gap - primary_step - gap * (count - 1.0);
-    let row_h = (room / count).min(ENTRY_H.max(space.tap));
-    let block = LOGO_H + strip_h + gap + primary_step + count * (row_h + gap) - gap;
+    let room = space.h - MARGIN - LOGO_H - strip_h - gap - primary_step;
+    // A short window sets the entries two by two rather than below the tap size.
+    let cols = if rows_that_fit(space, room) < entries.len() {
+        2
+    } else {
+        1
+    };
+    let rows = entries.len().div_ceil(cols);
+    let row_h = ((room - gap * (rows - 1) as f32) / rows as f32).min(ENTRY_H.max(space.tap));
+    let block = LOGO_H + strip_h + gap + primary_step + rows as f32 * (row_h + gap) - gap;
     let top = ((space.h - block) * 0.4).max(0.0);
     logo(layout, space.w * 0.5, top + 100.0, top + 136.0, column.w);
     let mut y = top + LOGO_H;
@@ -626,10 +649,8 @@ fn home_portrait(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
         layout.widgets.push(w);
         y += primary_step;
     }
-    for entry in entries {
-        push_entry(layout, UiRect::new(column.x, y, column.w, row_h), entry);
-        y += row_h + gap;
-    }
+    let area = UiRect::new(column.x, y, column.w, rows as f32 * (row_h + gap) - gap);
+    push_grid_entries(layout, space, area, entries, cols, row_h);
     // Keyboard order follows the screen, but the achievements entry of the strip comes last so
     // that the first widget stays the primary action.
     if let Some(i) = layout
@@ -1005,6 +1026,20 @@ fn build_daily(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
 
 // ---- Lists -------------------------------------------------------------------------------------
 
+/// Rows of at least the tap size that fit in `height`; the desktop space has no tap size and
+/// keeps its full pages.
+fn rows_that_fit(space: &Space, height: f32) -> usize {
+    if space.tap <= 0.0 {
+        return usize::MAX;
+    }
+    (((height + space.gap) / (space.tap + space.gap)) as usize).max(1)
+}
+
+/// Entries of one list page: `most`, or fewer when the room is short.
+fn page_size(space: &Space, area: UiRect, cols: usize, most: usize) -> usize {
+    rows_that_fit(space, area.h).saturating_mul(cols).min(most)
+}
+
 fn set_paging(layout: &mut PageLayout, item_count: usize, page_size: usize, list_page: usize) {
     layout.item_count = item_count;
     layout.page_size = page_size;
@@ -1128,22 +1163,17 @@ fn finish_list_page(layout: &mut PageLayout, space: &Space) {
 fn build_chapters(layout: &mut PageLayout, space: &Space, model: &MenuModel, list_page: usize) {
     desktop_panel(layout, space);
     header(layout, space, Label::Key("menu.chapters.title"), None);
-    set_paging(layout, model.worlds.len(), CHAPTERS_PER_PAGE, list_page);
-    let grid = Grid::new(
-        space,
-        narrowed_list(space),
-        CHAPTERS_PER_PAGE,
-        space.columns(),
-        CHAPTER_H,
-    )
-    .centred();
+    let area = narrowed_list(space);
+    let per_page = page_size(space, area, space.columns(), CHAPTERS_PER_PAGE);
+    set_paging(layout, model.worlds.len(), per_page, list_page);
+    let grid = Grid::new(space, area, per_page, space.columns(), CHAPTER_H).centred();
     layout.column_len = grid.rows;
     for item in layout.item_range() {
         let world = &model.worlds[item];
         let extra = model.world_extras.get(item);
         let title = extra.map_or_else(|| world.name.clone(), |e| e.title.clone());
         let mut w = widget(
-            grid.cell(item - layout.list_page * CHAPTERS_PER_PAGE),
+            grid.cell(item - layout.list_page * per_page),
             Label::Text(title),
             if space.desktop() {
                 SIZE_VALUE
@@ -1215,21 +1245,16 @@ fn build_sectors(
         },
         None,
     );
-    set_paging(layout, sectors.len(), SECTORS_PER_PAGE, list_page);
-    let grid = Grid::new(
-        space,
-        narrowed_list(space),
-        SECTORS_PER_PAGE,
-        space.columns(),
-        SECTOR_H,
-    )
-    .centred();
+    let area = narrowed_list(space);
+    let per_page = page_size(space, area, space.columns(), SECTORS_PER_PAGE);
+    set_paging(layout, sectors.len(), per_page, list_page);
+    let grid = Grid::new(space, area, per_page, space.columns(), SECTOR_H).centred();
     layout.column_len = grid.rows;
     for item in layout.item_range() {
         let sector = &sectors[item];
         let extra = model.sector_extras.get(&sector.index);
         let mut w = widget(
-            grid.cell(item - layout.list_page * SECTORS_PER_PAGE),
+            grid.cell(item - layout.list_page * per_page),
             Label::Text(extra.map_or_else(|| sector.label.clone(), |e| e.name.clone())),
             if space.desktop() {
                 SIZE_VALUE
@@ -1263,16 +1288,13 @@ fn build_satisfaction(layout: &mut PageLayout, space: &Space, model: &MenuModel,
         Label::Key("menu.satisfaction.title"),
         Some(Label::Key("menu.satisfaction.label.subtitle")),
     );
-    set_paging(
-        layout,
-        model.satisfaction_levels.len(),
-        SATISFACTION_PER_PAGE,
-        list_page,
-    );
+    let area = narrowed_list(space);
+    let per_page = page_size(space, area, space.columns(), SATISFACTION_PER_PAGE);
+    set_paging(layout, model.satisfaction_levels.len(), per_page, list_page);
     let grid = Grid::new(
         space,
-        narrowed_list(space),
-        SATISFACTION_PER_PAGE,
+        area,
+        per_page,
         space.columns(),
         if space.desktop() { CHAPTER_H } else { ROW_H },
     )
@@ -1280,7 +1302,7 @@ fn build_satisfaction(layout: &mut PageLayout, space: &Space, model: &MenuModel,
     layout.column_len = grid.rows;
     for item in layout.item_range() {
         let mut w = widget(
-            grid.cell(item - layout.list_page * SATISFACTION_PER_PAGE),
+            grid.cell(item - layout.list_page * per_page),
             Label::Text(model.satisfaction_levels[item].clone()),
             SIZE_BUTTON,
             Role::Item(item),
@@ -1306,11 +1328,15 @@ fn build_library(layout: &mut PageLayout, space: &Space, model: &MenuModel, list
             ],
         }),
     );
-    set_paging(layout, model.library.len(), LIBRARY_PER_PAGE, list_page);
     let cols = space.columns();
     let new_rows = usize::from(model.editor_available);
-    let item_rows = LIBRARY_PER_PAGE.div_ceil(cols);
     let area = narrowed_list(space);
+    // The "new level" button takes one of the rows.
+    let item_rows = LIBRARY_PER_PAGE
+        .div_ceil(cols)
+        .min(rows_that_fit(space, area.h).saturating_sub(new_rows).max(1));
+    let per_page = item_rows.saturating_mul(cols).min(LIBRARY_PER_PAGE);
+    set_paging(layout, model.library.len(), per_page, list_page);
     // One height for the "new level" button and the entries.
     let max_h = if space.desktop() {
         LIBRARY_DESKTOP_ROW_H
@@ -1347,7 +1373,7 @@ fn build_library(layout: &mut PageLayout, space: &Space, model: &MenuModel, list
     }
     let grid = Grid {
         row_h: lines.row_h,
-        ..Grid::new(space, list, LIBRARY_PER_PAGE, cols, max_h)
+        ..Grid::new(space, list, per_page, cols, max_h)
     };
     layout.column_len = grid.rows;
     let delete_w = if space.desktop() {
@@ -1358,7 +1384,7 @@ fn build_library(layout: &mut PageLayout, space: &Space, model: &MenuModel, list
     let delete_gap = DELETE_GAP.max(space.gap);
     for item in layout.item_range() {
         let entry = &model.library[item];
-        let row = grid.cell(item - layout.list_page * LIBRARY_PER_PAGE);
+        let row = grid.cell(item - layout.list_page * per_page);
         let play_rect = UiRect::new(row.x, row.y, row.w - delete_w - delete_gap, row.h);
         let delete_rect = UiRect::new(row.x + row.w - delete_w, row.y, delete_w, row.h);
         let mut play = widget(
@@ -1504,30 +1530,71 @@ fn option_rows(model: &MenuModel) -> Vec<OptionRow> {
     rows
 }
 
+/// Cells of the compact options. A portrait window too short for one column lets neighbouring
+/// rows without volume buttons share a line, starting from the last ones.
+fn compact_option_cells(space: &Space, rows: &[OptionRow]) -> Vec<UiRect> {
+    let area = narrowed_list(space);
+    let cols = space.columns();
+    let mut spare = if cols == 1 {
+        rows.len().saturating_sub(rows_that_fit(space, area.h))
+    } else {
+        0
+    };
+    // Whether each row shares its line with the one before it.
+    let mut joined = vec![false; rows.len()];
+    let mut i = rows.len();
+    while spare > 0 && i >= 2 {
+        if rows[i - 1].volume.is_none() && rows[i - 2].volume.is_none() {
+            joined[i - 1] = true;
+            spare -= 1;
+            i -= 2;
+        } else {
+            i -= 1;
+        }
+    }
+    let lines = joined.iter().filter(|&&j| !j).count();
+    let count = if cols == 1 { lines } else { rows.len() };
+    let grid = Grid::new(space, area, count, cols, BUTTON_H).centred();
+    if cols > 1 {
+        return (0..rows.len()).map(|i| grid.cell(i)).collect();
+    }
+    let mut cells: Vec<UiRect> = Vec::with_capacity(rows.len());
+    let mut line = 0;
+    for &join in &joined {
+        match cells.last_mut().filter(|_| join) {
+            Some(first) => {
+                first.w = (first.w - space.gap) * 0.5;
+                let second = UiRect::new(first.x + first.w + space.gap, first.y, first.w, first.h);
+                cells.push(second);
+            }
+            None => {
+                cells.push(grid.cell(line));
+                line += 1;
+            }
+        }
+    }
+    cells
+}
+
 fn build_options(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
     desktop_panel(layout, space);
     header(layout, space, Label::Key("menu.options.title"), None);
     let rows = option_rows(model);
-    let mut grid = if space.desktop() {
+    let cells: Vec<UiRect> = if space.desktop() {
         let area = narrowed(space.content, 1000.0);
-        Grid {
+        let grid = Grid {
             row_h: OPTION_H,
             gap_y: OPTION_GAP,
             ..Grid::new(space, area, rows.len(), 1, OPTION_H)
         }
+        .centred();
+        (0..rows.len()).map(|i| grid.cell(i)).collect()
     } else {
-        Grid::new(
-            space,
-            narrowed_list(space),
-            rows.len(),
-            space.columns(),
-            BUTTON_H,
-        )
+        compact_option_cells(space, &rows)
     };
-    grid = grid.centred();
     let mut steps = Vec::new();
     for (i, row) in rows.into_iter().enumerate() {
-        let mut rect = grid.cell(i);
+        let mut rect: UiRect = cells[i];
         if let Some((volume, set)) = row.volume {
             let side = space.tap.max(rect.h);
             let plus = UiRect::new(rect.x + rect.w - side, rect.y, side, rect.h);
@@ -1902,7 +1969,12 @@ mod tests {
     use kinetix_core::i18n::I18nCatalog;
 
     /// Window sizes (CSS pixels) of the compact profiles.
-    const WINDOWS: [(f32, f32); 6] = [
+    const WINDOWS: [(f32, f32); 11] = [
+        (844.0, 340.0),
+        (667.0, 331.0),
+        (360.0, 560.0),
+        (320.0, 568.0),
+        (320.0, 454.0),
         (390.0, 844.0),
         (360.0, 640.0),
         (844.0, 390.0),
@@ -1912,7 +1984,7 @@ mod tests {
     ];
     const EPS: f32 = 0.01;
 
-    fn pages() -> [PageId; 10] {
+    fn pages() -> [PageId; 11] {
         [
             PageId::Home,
             PageId::Chapters,
@@ -1924,6 +1996,7 @@ mod tests {
             PageId::Library,
             PageId::Achievements,
             PageId::Shared,
+            PageId::Daily,
         ]
     }
 
@@ -2004,7 +2077,7 @@ mod tests {
         model.canvas = canvas;
         let size = format!("{}x{}", canvas.w * canvas.unit, canvas.h * canvas.unit);
         for page in pages() {
-            for list_page in 0..3 {
+            for list_page in 0..page_layout(page, &model, 0).page_count {
                 let layout = page_layout(page, &model, list_page);
                 for (i, a) in layout.widgets.iter().enumerate() {
                     let r = a.rect;
