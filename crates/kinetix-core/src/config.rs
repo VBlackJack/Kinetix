@@ -38,6 +38,19 @@ fn default_regen_delay_sec() -> f32 {
     DEFAULT_REGEN_DELAY_SEC
 }
 
+/// Seconds in flight without a paddle contact or damage dealt before a ball is nudged.
+const DEFAULT_BALL_TRAP_NUDGE_SEC: f32 = 10.0;
+/// Size of that nudge, in degrees.
+const DEFAULT_BALL_TRAP_NUDGE_DEG: f32 = 7.0;
+
+fn default_ball_trap_nudge_sec() -> f32 {
+    DEFAULT_BALL_TRAP_NUDGE_SEC
+}
+
+fn default_ball_trap_nudge_deg() -> f32 {
+    DEFAULT_BALL_TRAP_NUDGE_DEG
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ArenaConfig {
     pub width: f32,
@@ -114,6 +127,10 @@ pub struct GameplayConfig {
     /// Seconds a damaged regenerating brick waits (since its last hit) before healing.
     #[serde(default = "default_regen_delay_sec")]
     pub regen_delay_sec: f32,
+    #[serde(default = "default_ball_trap_nudge_sec")]
+    pub ball_trap_nudge_sec: f32,
+    #[serde(default = "default_ball_trap_nudge_deg")]
+    pub ball_trap_nudge_deg: f32,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

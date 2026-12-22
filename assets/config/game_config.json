@@ -61,6 +61,8 @@
     "combo_max_mult": 8,
     "multiball_spread_rad": 0.38,
     "powerup_score_mult": 2,
-    "regen_delay_sec": 4.0
+    "regen_delay_sec": 4.0,
+    "ball_trap_nudge_sec": 10.0,
+    "ball_trap_nudge_deg": 7.0
   }
 }

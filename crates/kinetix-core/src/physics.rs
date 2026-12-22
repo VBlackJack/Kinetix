@@ -310,6 +310,25 @@ impl Ball {
     pub fn effective_speed(&self, max_speed: f32) -> f32 {
         (self.speed + self.boost).min(max_speed)
     }
+
+    /// Steepens a trajectory flatter than `MIN_VERTICAL_RATIO`, keeping a unit direction.
+    fn keep_min_vertical(&mut self) {
+        if self.vy.abs() < MIN_VERTICAL_RATIO {
+            self.vy = MIN_VERTICAL_RATIO.copysign(self.vy);
+            self.vx = (1.0 - MIN_VERTICAL_RATIO * MIN_VERTICAL_RATIO)
+                .sqrt()
+                .copysign(self.vx);
+        }
+    }
+
+    /// Turns the direction by `angle` radians toward the vertical (and past it when already
+    /// vertical), without changing the speed.
+    fn nudge(&mut self, angle: f32) {
+        let theta = self.vy.abs().atan2(self.vx.abs()) + angle;
+        self.vx = theta.cos() * 1f32.copysign(self.vx);
+        self.vy = theta.sin().copysign(self.vy);
+        self.keep_min_vertical();
+    }
 }
 
 impl Brick {
@@ -459,6 +478,8 @@ pub struct Ball {
     pub mega: bool,
     pub portal_cooldown: f32,
     pub boss_hit_cooldown: f32,
+    /// Seconds in flight without a paddle contact or damage dealt.
+    pub stall_timer: f32,
     pub trail: Vec<(f32, f32)>,
 }
 
@@ -847,6 +868,7 @@ impl GameWorld {
             mega: false,
             portal_cooldown: 0.0,
             boss_hit_cooldown: 0.0,
+            stall_timer: 0.0,
             trail: Vec::with_capacity(TRAIL_MAX_LEN),
         });
     }
@@ -1031,9 +1053,9 @@ impl GameWorld {
         let sub_dt = dt / substeps as f32;
         for _ in 0..substeps {
             self.step_balls(sub_dt, events);
+            self.step_lasers(sub_dt, events);
         }
 
-        self.step_lasers(dt, events);
         self.step_capsules(dt, events);
 
         self.balls
@@ -1164,6 +1186,11 @@ impl GameWorld {
             if ball.boss_hit_cooldown > 0.0 {
                 ball.boss_hit_cooldown = (ball.boss_hit_cooldown - dt).max(0.0);
             }
+            ball.stall_timer += dt;
+            if ball.stall_timer >= self.config.gameplay.ball_trap_nudge_sec {
+                ball.stall_timer = 0.0;
+                ball.nudge(self.config.gameplay.ball_trap_nudge_deg.to_radians());
+            }
 
             if self.vortex_active {
                 let dx_to_paddle = (self.paddle_x - ball.x)
@@ -1237,6 +1264,7 @@ impl GameWorld {
                 ball.vx = angle.sin();
                 ball.vy = -angle.cos();
                 ball.y = p_top - ball.radius - 0.5;
+                ball.stall_timer = 0.0;
                 if self.magnet_active {
                     ball.stuck_offset = Some(ball.x - self.paddle_x);
                 }
@@ -1251,6 +1279,7 @@ impl GameWorld {
                 if let Some(contact) = rect_contact(&ball, boss.x, boss.y, boss.w, boss.h) {
                     if bounce_off(&mut ball, &contact) && ball.boss_hit_cooldown <= 0.0 {
                         ball.boss_hit_cooldown = BOSS_HIT_COOLDOWN_SEC;
+                        ball.stall_timer = 0.0;
                         let dmg = if ball.mega || ball.fireball {
                             BOSS_POWER_DAMAGE
                         } else {
@@ -1348,6 +1377,9 @@ impl GameWorld {
                     };
 
                     if counted {
+                        if !is_indestructible {
+                            ball.stall_timer = 0.0;
+                        }
                         if matches!(self.bricks[idx].kind, BrickKind::Bumper { .. }) {
                             // The boost is temporary and never pushes the total past the cap.
                             ball.boost = self
