@@ -220,6 +220,15 @@ fn apply_settings_action(action: MenuAction, ctx: &mut SettingsContext) -> bool 
     true
 }
 
+/// The clock of a drawing that only moves for show: it stands still under reduced motion.
+fn animation_time(time: f32, reduce_motion: bool) -> f32 {
+    if reduce_motion {
+        0.0
+    } else {
+        time
+    }
+}
+
 /// Volume shown for a channel: silent when switched off, else the last level chosen.
 fn shown_volume(on: bool, volume: u8) -> u8 {
     if on {
@@ -1458,7 +1467,7 @@ async fn main() {
                 additive: &add_mat,
                 arena: &config.arena,
                 theme,
-                time,
+                time: animation_time(time, reduce_motion),
             });
         }
         draw_hazards(&world, theme);
@@ -1789,5 +1798,18 @@ mod tests {
         assert_eq!(run_sound(Playing, GameOver, 1, 0), Some(RunSound::GameOver));
         assert_eq!(run_sound(GameOver, GameOver, 0, 0), None);
         assert_eq!(run_sound(Victory, Victory, 3, 3), None);
+    }
+}
+
+#[cfg(test)]
+mod motion_tests {
+    #[test]
+    fn reduced_motion_stops_the_boss_clock() {
+        assert_eq!(super::animation_time(12.5, true), 0.0);
+        assert_eq!(super::animation_time(12.5, false), 12.5);
+        let source = include_str!("main.rs");
+        let boss = &source[source.find("draw_boss(&BossView").expect("boss drawing")..];
+        let call = &boss[..boss.find("});").expect("end of call")];
+        assert!(call.contains("time: animation_time("), "{call}");
     }
 }
