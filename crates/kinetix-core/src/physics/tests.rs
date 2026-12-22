@@ -1166,3 +1166,90 @@ fn a_ball_inside_a_framed_fine_board_destroys_bricks() {
         .iter()
         .any(|b| matches!(b.kind, BrickKind::Indestructible)));
 }
+
+/// Puts the only ball below the arena floor so that the next update removes it.
+fn drop_ball(w: &mut GameWorld) {
+    w.balls[0].stuck_offset = None;
+    w.balls[0].y = w.config.arena.height + OUT_OF_ARENA_MARGIN * 4.0;
+    w.balls[0].vx = 0.0;
+    w.balls[0].vy = 1.0;
+}
+
+#[test]
+fn last_brick_and_last_ball_in_the_same_tick_is_a_victory() {
+    for lives in [1u32, 3] {
+        let mut w = world();
+        w.boss = None;
+        w.bricks.clear();
+        w.bricks.push(brick(900.0, 400.0, standard(1, 1, 0)));
+        w.lasers.push(LaserBolt {
+            x: 950.0,
+            y: 400.0 + BRICK_HEIGHT,
+        });
+        w.lives = lives;
+        drop_ball(&mut w);
+        w.update(BOSS_PIN_DT, &mut Vec::new());
+        assert!(w.bricks.is_empty(), "the laser takes the last brick");
+        assert!(w.balls.is_empty(), "the last ball leaves in the same tick");
+        assert_eq!(w.status, SessionStatus::Victory);
+        assert_eq!(w.lives, lives);
+        assert_eq!(w.lives_lost_this_level, 0);
+        assert_eq!(w.max_unlocked_level, 1);
+    }
+}
+
+#[test]
+fn every_lost_life_is_counted_and_an_extra_life_does_not_hide_it() {
+    let mut w = world();
+    w.lives = 2;
+    drop_ball(&mut w);
+    w.update(BOSS_PIN_DT, &mut Vec::new());
+    assert_eq!(w.lives_lost_this_level, 1);
+    w.apply_powerup(PowerUpKind::ExtraLife);
+    assert_eq!(w.lives_lost_this_level, 1);
+    w.lives = 1;
+    drop_ball(&mut w);
+    w.update(BOSS_PIN_DT, &mut Vec::new());
+    assert_eq!(w.status, SessionStatus::GameOver);
+    assert_eq!(w.lives_lost_this_level, 2);
+}
+
+/// Runs `load` on a world carrying a combo and a lost life, then checks both are gone.
+fn assert_load_starts_a_clean_level(load: impl FnOnce(&mut GameWorld)) {
+    let mut w = world();
+    w.combo = 17;
+    w.combo_timer = 1.0;
+    w.lives_lost_this_level = 2;
+    w.score = 500;
+    load(&mut w);
+    assert_eq!(w.combo, 0);
+    assert_eq!(w.combo_timer, 0.0);
+    assert_eq!(w.lives_lost_this_level, 0);
+    assert_eq!(w.score, 500, "the score stays cumulative");
+}
+
+#[test]
+fn every_board_load_resets_the_combo_and_the_lost_lives() {
+    let defs = levels();
+    assert_load_starts_a_clean_level(|w| w.load_level(1, &defs));
+    assert_load_starts_a_clean_level(|w| {
+        w.load_pack_level(0, &defs, PackRules::non_campaign(false))
+    });
+    assert_load_starts_a_clean_level(|w| w.load_from_rows(&defs[0].rows, false, 1));
+    assert_load_starts_a_clean_level(|w| {
+        let code = w.export_level_code();
+        w.import_level_code(&code).expect("valid code");
+    });
+    assert_load_starts_a_clean_level(GameWorld::clear_bricks);
+}
+
+#[test]
+fn level_time_stands_still_while_every_ball_is_held() {
+    let mut w = world();
+    let mut events = Vec::new();
+    w.update(BOSS_PIN_DT, &mut events);
+    assert_eq!(w.level_elapsed, 0.0);
+    w.launch_or_fire(&mut events);
+    w.update(BOSS_PIN_DT, &mut events);
+    assert_eq!(w.level_elapsed, BOSS_PIN_DT);
+}
