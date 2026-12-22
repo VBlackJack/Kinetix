@@ -639,4 +639,43 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn absolute_input_is_detected_by_oversized_deltas() {
+        assert!(!absolute_input_detected(120.0, 1000.0));
+        assert!(!absolute_input_detected(-1000.0, 1000.0));
+        assert!(absolute_input_detected(1500.0, 1000.0));
+        assert!(absolute_input_detected(-1500.0, 1000.0));
+    }
+
+    #[test]
+    fn virtual_cursor_seed_and_advance_are_clamped() {
+        // New session: seeded from the mouse. Running session: kept at the paddle.
+        assert_eq!(
+            seed_virtual_cursor_x(false, 700.0, 500.0, 100.0, 900.0),
+            500.0
+        );
+        assert_eq!(
+            seed_virtual_cursor_x(false, 700.0, -40.0, 100.0, 900.0),
+            100.0
+        );
+        assert_eq!(
+            seed_virtual_cursor_x(false, 700.0, 5000.0, 100.0, 900.0),
+            900.0
+        );
+        assert_eq!(
+            seed_virtual_cursor_x(true, 700.0, 5000.0, 100.0, 900.0),
+            700.0
+        );
+        assert_eq!(
+            seed_virtual_cursor_x(true, 50.0, 500.0, 100.0, 900.0),
+            100.0
+        );
+        assert_eq!(advance_virtual_cursor_x(500.0, 30.0, 100.0, 900.0), 530.0);
+        assert_eq!(
+            advance_virtual_cursor_x(500.0, -9999.0, 100.0, 900.0),
+            100.0
+        );
+        assert_eq!(advance_virtual_cursor_x(500.0, 9999.0, 100.0, 900.0), 900.0);
+    }
 }
