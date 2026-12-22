@@ -720,7 +720,8 @@
               copyText(text);
               openModal("share", message, text, "", copyLabel, closeLabel);
             };
-            if (navigator.share) {
+            // The share sheet of a desktop browser may show nothing at all: touch devices only.
+            if (navigator.share && touchDeviceDetected) {
               navigator.share({ text }).catch((error) => {
                 // Closing the share sheet is a choice, anything else falls back to the dialog.
                 if (!error || error.name !== "AbortError") showInDialog();
