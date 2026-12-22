@@ -493,7 +493,32 @@ impl Menu {
         )
     }
 
+    /// Up / Down. Disabled rows are passed over when an enabled one lies further that way; with
+    /// none, focus still steps onto them so that they can be read.
     fn move_vertical(&mut self, model: &MenuModel, dir: i64) {
+        self.step_vertical(model, dir);
+        let layout = self.layout(model);
+        let disabled_row = |w: &Widget| !w.enabled && w.role != Role::Back;
+        if !layout.widgets.get(self.focus).is_some_and(disabled_row) {
+            return;
+        }
+        let mut probe = self.clone();
+        // Back ends the rows in both directions, so it ends the search.
+        for _ in 0..layout.item_count + layout.widgets.len() {
+            probe.step_vertical(model, dir);
+            let layout = probe.layout(model);
+            match layout.widgets.get(probe.focus) {
+                Some(w) if disabled_row(w) => {}
+                Some(w) if w.role != Role::Back => {
+                    *self = probe;
+                    return;
+                }
+                _ => return,
+            }
+        }
+    }
+
+    fn step_vertical(&mut self, model: &MenuModel, dir: i64) {
         let layout = self.layout(model);
         let count = layout.focusable_count();
         if count == 0 {
@@ -1763,5 +1788,33 @@ mod tests {
             let layout = menu.layout(&m);
             assert_eq!(layout.widgets[menu.focus()].role, Role::Item(last));
         }
+    }
+
+    #[test]
+    fn up_and_down_pass_over_disabled_rows_when_an_enabled_one_follows() {
+        let mut m = model();
+        // Sectors 2 to 11 are locked, across a page break; 12 and later are open.
+        for sector in &mut m.worlds[0].sectors[2..12] {
+            sector.unlocked = false;
+        }
+        let mut menu = Menu::new();
+        menu.update(&enter(), &m);
+        menu.update(&enter(), &m);
+        let role = |menu: &Menu, m: &MenuModel| menu.layout(m).widgets[menu.focus()].role;
+        menu.update(&down(), &m);
+        assert_eq!(role(&menu, &m), Role::Item(1));
+        menu.update(&down(), &m);
+        assert_eq!(role(&menu, &m), Role::Item(12));
+        assert_eq!(menu.list_page(), 1);
+        menu.update(&up(), &m);
+        assert_eq!(role(&menu, &m), Role::Item(1));
+        assert_eq!(menu.list_page(), 0);
+
+        // Nothing open further down: the locked rows are walked one by one as before.
+        for sector in &mut m.worlds[0].sectors[2..] {
+            sector.unlocked = false;
+        }
+        menu.update(&down(), &m);
+        assert_eq!(role(&menu, &m), Role::Item(2));
     }
 }
