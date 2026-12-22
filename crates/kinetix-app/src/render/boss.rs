@@ -22,7 +22,7 @@ use super::{rgba, txt};
 use crate::tuning::*;
 use crate::vfx::{draw_rounded_rect, fit_font_size};
 use kinetix_core::config::ThemeDef;
-use kinetix_core::physics::BossEntity;
+use kinetix_core::physics::{BossEntity, BOSS_SOLID_PRESENCE};
 use macroquad::prelude::*;
 
 /// How solid the boss is and how close it is to attacking, both in 0..=1.
@@ -32,12 +32,21 @@ pub(crate) struct BossStance {
     pub(crate) telegraph: f32,
 }
 
-/// Single place that reads the stance from the engine. The engine has no such fields yet: the
-/// boss is always solid and never announces its shots.
-pub(crate) fn boss_stance(_boss: &BossEntity) -> BossStance {
+/// Single place that reads the stance from the engine.
+pub(crate) fn boss_stance(boss: &BossEntity) -> BossStance {
     BossStance {
-        presence: 1.0,
-        telegraph: 0.0,
+        presence: boss.presence.clamp(0.0, 1.0),
+        telegraph: boss.telegraph.clamp(0.0, 1.0),
+    }
+}
+
+/// Opacity of the body: a boss that cannot be hit looks clearly ghostly.
+fn body_alpha(presence: f32) -> f32 {
+    let alpha = BOSS_MIN_ALPHA + (1.0 - BOSS_MIN_ALPHA) * presence;
+    if presence < BOSS_SOLID_PRESENCE {
+        alpha * BOSS_GHOST_ALPHA_SCALE
+    } else {
+        alpha
     }
 }
 
@@ -346,8 +355,9 @@ pub(crate) fn draw_boss(view: &BossView) {
         time,
     } = *view;
     let stance = boss_stance(boss);
-    let alpha = BOSS_MIN_ALPHA + (1.0 - BOSS_MIN_ALPHA) * stance.presence.clamp(0.0, 1.0);
-    let flash = boss.hit_flash;
+    let alpha = body_alpha(stance.presence);
+    // The body brightens as a volley gets close.
+    let flash = boss.hit_flash.max(BOSS_TELEGRAPH_FLASH * stance.telegraph);
     let lit = |c: Color| {
         Color::new(
             (c.r + flash).min(1.0),
@@ -434,6 +444,13 @@ mod tests {
     use crate::tests::text_width;
     use crate::{RAW_FONT, RAW_LEVELS};
     use kinetix_core::config::LevelPack;
+
+    #[test]
+    fn a_boss_that_cannot_be_hit_looks_ghostly() {
+        let solid = body_alpha(BOSS_SOLID_PRESENCE);
+        assert!(body_alpha(1.0) > 0.99 && body_alpha(BOSS_SOLID_PRESENCE - 0.01) < solid * 0.7);
+        assert!(body_alpha(0.0) > 0.0);
+    }
 
     #[test]
     fn boss_names_lose_their_tag() {

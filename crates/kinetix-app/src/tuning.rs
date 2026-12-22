@@ -299,6 +299,10 @@ pub const BOSS_EDGE_W: f32 = 2.5;
 pub const BOSS_MIN_ALPHA: f32 = 0.25;
 /// Growth of the warning halo of a telegraphed attack.
 pub const BOSS_TELEGRAPH_GROW: f32 = 16.0;
+/// Extra brightness of the body just before a volley.
+pub const BOSS_TELEGRAPH_FLASH: f32 = 0.45;
+/// Extra fade of a boss that cannot be hit.
+pub const BOSS_GHOST_ALPHA_SCALE: f32 = 0.55;
 
 // ---- Armoured bricks ----
 pub const ARMOUR_INK: Color = Color::new(0.03, 0.03, 0.08, 1.0);
