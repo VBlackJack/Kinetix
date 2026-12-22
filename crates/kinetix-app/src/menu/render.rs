@@ -454,19 +454,27 @@ impl Painter<'_> {
             }
             return;
         }
+        // One size for both sides, so neither is cut to keep the other large.
+        let size = fit_to_sizes(
+            |s| {
+                text_width(self.font, &label, s) + PILL_VALUE_GAP + text_width(self.font, &value, s)
+            },
+            widget.size,
+            inner,
+        );
         // The label keeps its natural width up to half the pill; the value gets the rest.
-        let label_w = text_width(self.font, &label, widget.size).min(inner * 0.55);
+        let label_w = text_width(self.font, &label, size).min(inner * 0.55);
         let value_w = self.line(
             &value,
             (x + w - pad, baseline),
-            (widget.size, inner - label_w - PILL_VALUE_GAP, Align::Right),
+            (size, inner - label_w - PILL_VALUE_GAP, Align::Right),
             ink,
             ink.value,
         );
         self.line(
             &label,
             (x + pad, baseline),
-            (widget.size, inner - value_w - PILL_VALUE_GAP, Align::Left),
+            (size, inner - value_w - PILL_VALUE_GAP, Align::Left),
             ink,
             ink.main,
         );
