@@ -115,10 +115,18 @@ pub fn code_from_input(text: &str) -> Result<String, LevelCodeError> {
     if text.len() > MAX_IMPORT_LEN {
         return Err(too_long(text.len(), MAX_IMPORT_LEN));
     }
+    // The mark of a level wins over any `#` before it, such as the number in a title pasted
+    // along with the link.
+    if let Some(code) = text
+        .find(LEVEL_MARK)
+        .and_then(|at| share_link::parse(&text[at..]))
+    {
+        return code;
+    }
     // `#` is also the steel cell of a level code, so it alone does not make a link.
     let start = text.trim_start();
     let address = WEB_SCHEMES.iter().any(|scheme| start.starts_with(scheme));
-    if !(address || text.contains(LEVEL_MARK) || start.starts_with(FRAGMENT_MARK)) {
+    if !(address || start.starts_with(FRAGMENT_MARK)) {
         return Ok(text.to_owned());
     }
     match text
@@ -157,6 +165,19 @@ mod tests {
         assert_eq!(offer.bricks, 3);
         assert_eq!(code_from_input(&link).expect("link"), offer.code);
         assert_eq!(code_from_input("KTX1:111").as_deref(), Ok("KTX1:111"));
+    }
+
+    #[test]
+    fn a_link_pasted_with_a_numbered_title_is_read() {
+        let link = share_link::build("https://example.test/kinetix/", "KTX1:1#1");
+        assert!(code_from_input(&link).is_ok_and(|code| code.starts_with("KTX1:1#1")));
+        for typed in [
+            format!("Level #3 {link}"),
+            format!("#3: my board {link}"),
+            format!("https://example.test/#news {link}"),
+        ] {
+            assert_eq!(code_from_input(&typed), code_from_input(&link), "{typed}");
+        }
     }
 
     #[test]
