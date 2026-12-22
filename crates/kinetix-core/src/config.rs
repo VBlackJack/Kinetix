@@ -38,6 +38,156 @@ fn default_regen_delay_sec() -> f32 {
     DEFAULT_REGEN_DELAY_SEC
 }
 
+/// Seconds in flight without a paddle contact or damage dealt before a ball is nudged.
+const DEFAULT_BALL_TRAP_NUDGE_SEC: f32 = 10.0;
+/// Size of that nudge, in degrees.
+const DEFAULT_BALL_TRAP_NUDGE_DEG: f32 = 7.0;
+
+fn default_ball_trap_nudge_sec() -> f32 {
+    DEFAULT_BALL_TRAP_NUDGE_SEC
+}
+
+fn default_ball_trap_nudge_deg() -> f32 {
+    DEFAULT_BALL_TRAP_NUDGE_DEG
+}
+
+fn unit_factor() -> f32 {
+    1.0
+}
+
+/// How a boss moves. Every movement keeps the same hitbox.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BossMovement {
+    /// Horizontal runs from wall to wall.
+    #[default]
+    Sweep,
+    /// A sweep with a sine wave on the vertical axis.
+    Weave,
+    /// A short stop, then a fast run.
+    Dash,
+    /// Fades out, reappears elsewhere.
+    Blink,
+}
+
+/// What a boss fires.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BossAttack {
+    /// Two shots straight down from the turrets.
+    #[default]
+    Twin,
+    /// Three spreading shots.
+    Fan,
+    /// One faster shot at the paddle.
+    Aimed,
+    /// A row of shots over the whole width with one safe gap.
+    Rain,
+}
+
+/// One movement and one attack, active while the boss hp ratio is below `below_hp_ratio`.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct BossPhase {
+    #[serde(default)]
+    pub movement: BossMovement,
+    #[serde(default)]
+    pub attack: BossAttack,
+    /// The last phase of a pattern whose value is above the current hp ratio is the active one.
+    #[serde(default = "unit_factor")]
+    pub below_hp_ratio: f32,
+    #[serde(default = "unit_factor")]
+    pub speed_scale: f32,
+    #[serde(default = "unit_factor")]
+    pub fire_interval_scale: f32,
+    #[serde(default = "unit_factor")]
+    pub hazard_speed_scale: f32,
+}
+
+impl Default for BossPhase {
+    fn default() -> Self {
+        Self {
+            movement: BossMovement::default(),
+            attack: BossAttack::default(),
+            below_hp_ratio: unit_factor(),
+            speed_scale: unit_factor(),
+            fire_interval_scale: unit_factor(),
+            hazard_speed_scale: unit_factor(),
+        }
+    }
+}
+
+/// Phases of the boss of one world, the first one at full hp.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct BossPattern {
+    pub phases: Vec<BossPhase>,
+}
+
+/// Shared tuning of the boss movements and attacks.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BossTuning {
+    /// Highest rise of a weaving boss above its resting line, in pixels.
+    pub weave_amplitude: f32,
+    pub weave_period_sec: f32,
+    pub dash_pause_sec: f32,
+    pub dash_run_sec: f32,
+    /// Speed of a dash run relative to a sweep.
+    pub dash_speed_mult: f32,
+    pub blink_period_sec: f32,
+    /// Duration of the fade out, and of the fade in that follows the jump.
+    pub blink_fade_sec: f32,
+    /// Horizontal speed of the two outer shots of a fan.
+    pub fan_side_speed: f32,
+    pub aimed_speed_mult: f32,
+    /// Distance between two neighbouring shots of a rain.
+    pub rain_spacing: f32,
+    /// Free width of the safe gap of a rain, in paddle widths.
+    pub rain_gap_paddle_widths: f32,
+    /// Warning shown before every volley.
+    pub telegraph_sec: f32,
+}
+
+impl Default for BossTuning {
+    fn default() -> Self {
+        Self {
+            weave_amplitude: 55.0,
+            weave_period_sec: 3.2,
+            dash_pause_sec: 0.7,
+            dash_run_sec: 1.1,
+            dash_speed_mult: 2.2,
+            blink_period_sec: 4.0,
+            blink_fade_sec: 0.4,
+            fan_side_speed: 170.0,
+            aimed_speed_mult: 1.35,
+            rain_spacing: 180.0,
+            rain_gap_paddle_widths: 1.5,
+            telegraph_sec: 0.5,
+        }
+    }
+}
+
+/// Coefficients of the "fast" medal target time of a board.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(default)]
+pub struct FastTargetConfig {
+    pub base_sec: f32,
+    pub sec_per_brick_hp: f32,
+    /// Added once on a boss board.
+    pub boss_base_sec: f32,
+    pub sec_per_boss_hp: f32,
+}
+
+impl Default for FastTargetConfig {
+    fn default() -> Self {
+        Self {
+            base_sec: 33.0,
+            sec_per_brick_hp: 0.33,
+            boss_base_sec: 7.0,
+            sec_per_boss_hp: 1.14,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ArenaConfig {
     pub width: f32,
@@ -114,6 +264,17 @@ pub struct GameplayConfig {
     /// Seconds a damaged regenerating brick waits (since its last hit) before healing.
     #[serde(default = "default_regen_delay_sec")]
     pub regen_delay_sec: f32,
+    #[serde(default = "default_ball_trap_nudge_sec")]
+    pub ball_trap_nudge_sec: f32,
+    #[serde(default = "default_ball_trap_nudge_deg")]
+    pub ball_trap_nudge_deg: f32,
+    /// Boss pattern of each world, world 1 first. A world without an entry sweeps and fires twins.
+    #[serde(default)]
+    pub boss_patterns: Vec<BossPattern>,
+    #[serde(default)]
+    pub boss_tuning: BossTuning,
+    #[serde(default)]
+    pub fast_target: FastTargetConfig,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
