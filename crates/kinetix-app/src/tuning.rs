@@ -54,6 +54,11 @@ pub const END_SCREEN_LOCK_SEC: f64 = 0.5;
 /// Time within which a second [R] confirms the restart of a live run.
 pub const RESTART_CONFIRM_SEC: f64 = 2.0;
 
+// ---- Menu data ----
+/// Start of the bracketed marker the level data appends to boss sector names ("[BOSS]",
+/// "[FINAL BOSS]"); the menu draws its own marker instead.
+pub const BOSS_MARKER_OPEN: &str = " [";
+
 // ---- Menu wheel ----
 /// Wheel travel that turns one list page, in the unit of the platform: a mouse notch is 120 on
 /// Windows, about 100 pixels in a browser (a trackpad sends many small steps), 1 elsewhere.

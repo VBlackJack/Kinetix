@@ -19,10 +19,12 @@
 use crate::tuning::*;
 use kinetix_app::library::{Library, MAX_LIBRARY_LEVELS};
 use kinetix_app::menu::{
-    LibraryEntry as MenuLibraryEntry, LibraryId, Menu, MenuInput, MenuModel, PageId, SectorRow,
-    WorldRow,
+    ContinueInfo, LibraryEntry as MenuLibraryEntry, LibraryId, Menu, MenuInput, MenuModel,
+    NextTrail, PageId, ProgressCard, SectorExtra, SectorRow, WorldExtra, WorldRow,
 };
-use kinetix_core::config::LevelDef;
+use kinetix_app::records::Records;
+use kinetix_app::trails::TrailCatalog;
+use kinetix_core::config::{LevelDef, ThemeDef};
 use kinetix_core::i18n::{I18nCatalog, Language};
 use macroquad::input::{Touch, TouchPhase};
 use macroquad::prelude::*;
@@ -196,7 +198,96 @@ pub(crate) fn build_menu_model(source: &MenuModelSource) -> MenuModel {
         sfx_on: source.sfx_on,
         music_on: source.music_on,
         high_score: source.high_score,
+        ..MenuModel::empty()
     }
+}
+
+/// What the menu shows beyond the campaign rows and the settings.
+pub(crate) struct MenuDetails<'a> {
+    pub(crate) i18n: &'a I18nCatalog,
+    pub(crate) levels: &'a [LevelDef],
+    pub(crate) worlds: &'a [(usize, usize)],
+    pub(crate) max_unlocked: usize,
+    /// Renderers, in world order.
+    pub(crate) themes: &'a [ThemeDef],
+    pub(crate) records: &'a Records,
+}
+
+/// The sector the primary Home button starts: the furthest unlocked one.
+pub(crate) fn continue_sector(max_unlocked: usize, level_count: usize) -> usize {
+    max_unlocked.min(level_count.saturating_sub(1))
+}
+
+/// Adds the continue target, the medals and the best times to a model made by
+/// `build_menu_model`.
+pub(crate) fn add_menu_details(model: &mut MenuModel, details: &MenuDetails) {
+    let &MenuDetails {
+        i18n,
+        levels,
+        worlds,
+        max_unlocked,
+        themes,
+        records,
+    } = details;
+    let target = continue_sector(max_unlocked, levels.len());
+    let short_name = |level: &LevelDef| {
+        let name = level.name.as_str();
+        let end = name.find(BOSS_MARKER_OPEN).filter(|_| level.boss);
+        name[..end.unwrap_or(name.len())].to_owned()
+    };
+    model.continue_target = levels.get(target).map(|level| ContinueInfo {
+        label: i18n
+            .t("menu.home.continue_line")
+            .replace("{number}", &level.id.to_string())
+            .replace("{name}", &short_name(level)),
+        resumes_live_run: false,
+        fresh: max_unlocked == 0,
+    });
+    let mut progress = ProgressCard::default();
+    for (index, level) in levels.iter().enumerate() {
+        let medals = records.medals(index, max_unlocked);
+        progress.cleared += u32::from(medals.cleared);
+        progress.flawless += u32::from(medals.flawless);
+        progress.fast += u32::from(medals.fast);
+        model.sector_extras.insert(
+            index,
+            SectorExtra {
+                number: level.id,
+                name: short_name(level),
+                boss: level.boss,
+                medals,
+                best_time: records.sector(index).and_then(|r| r.best_time()),
+            },
+        );
+    }
+    progress.medals_available = records.totals(0..levels.len(), max_unlocked).available;
+    let won = progress.medals_won();
+    progress.next_trail = TrailCatalog::builtin()
+        .next_unlock(won)
+        .map(|trail| NextTrail {
+            name: i18n.t(&trail.name_key).to_owned(),
+            have: won,
+            need: trail.required_medals,
+        });
+    model.progress = progress;
+    model.world_extras = worlds
+        .iter()
+        .enumerate()
+        .map(|(pos, &(world_id, first))| {
+            let end = worlds
+                .get(pos + 1)
+                .map_or(levels.len(), |&(_, next_first)| next_first);
+            let total = records.totals(first..end, max_unlocked);
+            WorldExtra {
+                title: i18n.t(&format!("campaigns.c{world_id}")).to_owned(),
+                medals_won: total.won,
+                medals_available: total.available,
+                band: themes
+                    .get(pos % themes.len().max(1))
+                    .map_or([0; 4], |theme| theme.border_color),
+            }
+        })
+        .collect();
 }
 
 /// Shows `target` with Back leading to Home (see `Menu::open_page`); `pointer` is where the
@@ -250,6 +341,11 @@ impl MenuModelCache {
             self.key = Some(key);
         }
         &self.model
+    }
+
+    /// The cached model, for the values that change without a rebuild.
+    pub(crate) fn current_mut(&mut self) -> &mut MenuModel {
+        &mut self.model
     }
 
     /// The last model returned by `get` (empty before the first call).
@@ -340,19 +436,19 @@ pub(crate) fn wheel_paging(wheel_y: f32) -> (bool, bool) {
     (wheel_y > 0.0, wheel_y < 0.0)
 }
 
-/// Builds the menu input of the frame: keyboard edges plus the pointer, in arena coordinates.
+/// Builds the menu input of the frame: keyboard edges plus the pointer, in canvas coordinates.
 /// The mouse wheel counts as Page Up / Page Down. Enter and Escape are dropped when developer
 /// sector entry consumed them this frame.
 pub(crate) fn read_menu_input(
     pointer: PointerFrame,
     wheel_step: f32,
-    to_arena: impl Fn(f32, f32) -> (f32, f32),
+    to_canvas: impl Fn(f32, f32) -> (f32, f32),
     dev_enter_consumed: bool,
     dev_esc_consumed: bool,
 ) -> MenuInput {
     let (wheel_up, wheel_down) = wheel_paging(wheel_step);
     let input = MenuInput {
-        pointer: pointer.position.map(|(x, y)| to_arena(x, y)),
+        pointer: pointer.position.map(|(x, y)| to_canvas(x, y)),
         pointer_pressed: pointer.pressed,
         pointer_released: pointer.released,
         up: is_key_pressed(KeyCode::Up),
@@ -387,6 +483,7 @@ mod tests {
     use super::*;
     use crate::tests::catalogs;
     use crate::RAW_LEVELS;
+    use crate::RAW_THEMES;
     use kinetix_core::config::LevelPack;
 
     fn level(id: usize, world: usize) -> LevelDef {
@@ -608,6 +705,44 @@ mod tests {
         assert_eq!(model.library.len(), 1);
         assert_eq!(model.library[0].id, LibraryId::from(id));
         assert_eq!(model.library[0].name, "MINE");
+    }
+
+    #[test]
+    fn menu_details_name_the_continue_sector_and_strip_the_boss_marker() {
+        let pack: LevelPack = serde_json::from_str(RAW_LEVELS).expect("levels");
+        let themes: kinetix_core::config::ThemeRegistry =
+            serde_json::from_str(RAW_THEMES).expect("themes");
+        let worlds = build_worlds(&pack.levels);
+        let [(_, en), _] = catalogs();
+        let mut model = MenuModel::empty();
+        let boss = pack.levels.iter().position(|l| l.boss).expect("a boss");
+        add_menu_details(
+            &mut model,
+            &MenuDetails {
+                i18n: &en,
+                levels: &pack.levels,
+                worlds: &worlds,
+                max_unlocked: boss,
+                themes: &themes.themes,
+                records: &Records::default(),
+            },
+        );
+        let target = model.continue_target.expect("continue");
+        assert!(!target.fresh);
+        assert!(!target.label.contains('['), "{}", target.label);
+        assert!(model
+            .sector_extras
+            .values()
+            .all(|sector| !sector.name.contains('[')));
+        assert!(model.sector_extras[&boss].boss);
+        assert_eq!(model.progress.cleared as usize, boss);
+        assert_eq!(
+            model.progress.medals_available as usize,
+            3 * pack.levels.len()
+        );
+        assert_eq!(model.world_extras.len(), worlds.len());
+        assert!(!model.world_extras[0].title.contains('('));
+        assert_eq!(continue_sector(usize::MAX, 4), 3);
     }
 
     #[test]

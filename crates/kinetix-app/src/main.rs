@@ -44,9 +44,12 @@ use input::{
 use kinetix_app::library::{
     load_library, read_stored_library, reload_library_if_unloaded, save_library,
 };
-use kinetix_app::menu::{draw_menu, Menu, MenuAction};
+use kinetix_app::menu::{
+    draw_menu, FocusAnim, Menu, MenuAction, MenuBackdrop, MenuCanvas, MenuFrame, VOLUME_MAX,
+};
 use kinetix_app::persistence::{load_progress, load_settings, save_settings, Settings};
 use kinetix_app::play_source::PlaySource;
+use kinetix_app::records::Records;
 use kinetix_app::satisfaction::{level_names, satisfaction_levels as combined_satisfaction_levels};
 use kinetix_core::config::{GameConfig, LevelPack, ThemeRegistry};
 use kinetix_core::i18n::{I18nCatalog, Language};
@@ -71,8 +74,9 @@ use session::{
     PauseOutcome, RestartOutcome, SaveTracker, Session, VictoryOutcome,
 };
 use title::{
-    build_menu_model, build_worlds, is_sector_unlocked, open_menu_page, pointer_frame,
-    read_menu_input, MenuModelCache, MenuModelKey, MenuModelSource, WheelPager,
+    add_menu_details, build_menu_model, build_worlds, continue_sector, is_sector_unlocked,
+    open_menu_page, pointer_frame, read_menu_input, MenuDetails, MenuModelCache, MenuModelKey,
+    MenuModelSource, WheelPager,
 };
 use tuning::*;
 use vfx::{additive_material, nebula_material, Starfield, WarpGrid};
@@ -126,7 +130,9 @@ struct SettingsContext<'a> {
     theme_idx: &'a mut usize,
     theme_count: usize,
     sfx: &'a mut SoundBank,
-    reduce_motion: bool,
+    reduce_motion: &'a mut bool,
+    /// Effects and music volume in percent.
+    volumes: &'a mut [u8; 2],
     save_tracker: &'a mut SaveTracker,
     world: &'a GameWorld,
     now_sec: f64,
@@ -159,15 +165,38 @@ fn apply_settings_action(action: MenuAction, ctx: &mut SettingsContext) -> bool 
         }
         MenuAction::ToggleSfx => {
             ctx.sfx.muted = !ctx.sfx.muted;
-            persist_audio_settings(ctx.sfx, ctx.reduce_motion);
+            persist_audio_settings(ctx.sfx, *ctx.reduce_motion);
         }
         MenuAction::ToggleMusic => {
             ctx.sfx.music_enabled = !ctx.sfx.music_enabled;
-            persist_audio_settings(ctx.sfx, ctx.reduce_motion);
+            persist_audio_settings(ctx.sfx, *ctx.reduce_motion);
+        }
+        MenuAction::SetSfxVolume(volume) => {
+            ctx.volumes[0] = volume;
+            ctx.sfx.muted = volume == 0;
+            persist_audio_settings(ctx.sfx, *ctx.reduce_motion);
+        }
+        MenuAction::SetMusicVolume(volume) => {
+            ctx.volumes[1] = volume;
+            ctx.sfx.music_enabled = volume > 0;
+            persist_audio_settings(ctx.sfx, *ctx.reduce_motion);
+        }
+        MenuAction::ToggleReduceMotion => {
+            *ctx.reduce_motion = !*ctx.reduce_motion;
+            persist_audio_settings(ctx.sfx, *ctx.reduce_motion);
         }
         _ => return false,
     }
     true
+}
+
+/// Volume shown for a channel: silent when switched off, else the last level chosen.
+fn shown_volume(on: bool, volume: u8) -> u8 {
+    match (on, volume) {
+        (false, _) => 0,
+        (true, 0) => VOLUME_MAX,
+        (true, volume) => volume,
+    }
 }
 
 /// True when the menu is on screen: the title, or the pause page over a paused run.
@@ -325,6 +354,11 @@ async fn main() {
     let mut screen = AppScreen::TitleMenu;
     let worlds = build_worlds(&level_pack.levels);
     let mut menu = Menu::new();
+    let mut menu_anim = FocusAnim::default();
+    let mut menu_canvas = MenuCanvas::default();
+    let mut volumes = [VOLUME_MAX; 2];
+    // Medals beyond the cleared ones appear once results are recorded.
+    let records = Records::default();
     let mut menu_model = MenuModelCache::new();
     // Sector started last from the menu, focused first when its world is opened again.
     let mut last_started_sector: Option<usize> = None;
@@ -369,8 +403,13 @@ async fn main() {
             Language::Fr => &catalog_fr,
         };
         let theme = &theme_reg.themes[theme_idx % theme_reg.themes.len()];
-        let arena_pointer =
-            current_arena_pointer(world.config.arena.width, world.config.arena.height);
+        // Where the mouse is, in the coordinates of the menu.
+        let arena_pointer = if menu_canvas.is_desktop() {
+            current_arena_pointer(world.config.arena.width, world.config.arena.height)
+        } else {
+            let (x, y) = mouse_position();
+            Some(menu_canvas.to_canvas(x, y))
+        };
 
         let wheel_step = wheel_pager.feed(mouse_wheel().1);
 
@@ -438,6 +477,7 @@ async fn main() {
             touch_override_active = false;
         }
         let touch_mode = host_touch || touch_deck.touch_seen;
+        menu_canvas = MenuCanvas::new(sw, sh, touch_mode);
         let (view_scale, view_ox, view_oy) = in_game_letterbox(
             sw,
             sh,
@@ -515,7 +555,7 @@ async fn main() {
                 editor_available: !touch_mode,
             };
             menu_model.get(key, || {
-                build_menu_model(&MenuModelSource {
+                let mut model = build_menu_model(&MenuModelSource {
                     i18n,
                     levels: &level_pack.levels,
                     worlds: &worlds,
@@ -530,8 +570,26 @@ async fn main() {
                     sfx_on: !sfx.muted,
                     music_on: sfx.music_enabled,
                     high_score: shown_high_score,
-                })
+                });
+                add_menu_details(
+                    &mut model,
+                    &MenuDetails {
+                        i18n,
+                        levels: &level_pack.levels,
+                        worlds: &worlds,
+                        max_unlocked: world.max_unlocked_level,
+                        themes: &theme_reg.themes,
+                        records: &records,
+                    },
+                );
+                model
             });
+            let model = menu_model.current_mut();
+            model.canvas = menu_canvas;
+            model.touch = touch_mode;
+            model.reduce_motion = reduce_motion;
+            model.sfx_volume = Some(shown_volume(!sfx.muted, volumes[0]));
+            model.music_volume = Some(shown_volume(sfx.music_enabled, volumes[1]));
         }
         if screen != AppScreen::InGame {
             pause_menu_open = false;
@@ -556,12 +614,21 @@ async fn main() {
                 let input = read_menu_input(
                     pointer,
                     wheel_step,
-                    |x, y| screen_to_arena(x, y, view_scale, view_ox, view_oy),
+                    |x, y| menu_canvas.to_canvas(x, y),
                     dev_enter_consumed,
                     dev_esc_consumed,
                 );
                 menu_pointer = input.pointer;
-                let action = menu.update(&input, menu_model.current());
+                let action = match menu.update(&input, menu_model.current()) {
+                    MenuAction::Continue => MenuAction::StartSector(continue_sector(
+                        world.max_unlocked_level,
+                        level_pack.levels.len(),
+                    )),
+                    other => other,
+                };
+                if action == MenuAction::ToggleReduceMotion && !reduce_motion {
+                    effects.clear_motion();
+                }
                 let handled = apply_settings_action(
                     action,
                     &mut SettingsContext {
@@ -569,7 +636,8 @@ async fn main() {
                         theme_idx: &mut theme_idx,
                         theme_count: theme_reg.themes.len(),
                         sfx: &mut sfx,
-                        reduce_motion,
+                        reduce_motion: &mut reduce_motion,
+                        volumes: &mut volumes,
                         save_tracker: &mut save_tracker,
                         world: &world,
                         now_sec,
@@ -724,7 +792,7 @@ async fn main() {
                     let input = read_menu_input(
                         pointer,
                         wheel_step,
-                        |x, y| screen_to_arena(x, y, view_scale, view_ox, view_oy),
+                        |x, y| menu_canvas.to_canvas(x, y),
                         dev_enter_consumed,
                         dev_esc_consumed,
                     );
@@ -736,6 +804,9 @@ async fn main() {
                     }
                     menu_pointer = input.pointer;
                     let action = menu.update(&input, menu_model.current());
+                    if action == MenuAction::ToggleReduceMotion && !reduce_motion {
+                        effects.clear_motion();
+                    }
                     let handled = apply_settings_action(
                         action,
                         &mut SettingsContext {
@@ -743,7 +814,8 @@ async fn main() {
                             theme_idx: &mut theme_idx,
                             theme_count: theme_reg.themes.len(),
                             sfx: &mut sfx,
-                            reduce_motion,
+                            reduce_motion: &mut reduce_motion,
+                            volumes: &mut volumes,
                             save_tracker: &mut save_tracker,
                             world: &world,
                             now_sec,
@@ -1014,11 +1086,12 @@ async fn main() {
         let shake_target = vec2(arena_w * 0.5 + shake.x, arena_h * 0.5 + shake.y);
         set_default_camera();
         clear_background(LETTERBOX_COLOR);
-        set_camera(&Camera2D {
+        let backdrop_camera = Camera2D {
             zoom: vec2(2.0 / backdrop.w, 2.0 / backdrop.h),
             target: backdrop_camera_target(backdrop, shake),
             ..Default::default()
-        });
+        };
+        set_camera(&backdrop_camera);
         // Drawn rect inflated by the shake amplitude so the shaking camera never shows the clear colour.
         let backdrop_drawn = Rect::new(
             backdrop.x - SCREEN_SHAKE_MAX,
@@ -1045,7 +1118,7 @@ async fn main() {
         );
 
         // Arena pass: gameplay rendered into the positioned 16:9 viewport.
-        set_camera(&Camera2D {
+        let arena_camera = Camera2D {
             zoom: vec2(2.0 / arena_w, 2.0 / arena_h),
             target: shake_target,
             viewport: Some(arena_viewport_for_screen(
@@ -1058,7 +1131,8 @@ async fn main() {
                 miniquad::window::dpi_scale(),
             )),
             ..Default::default()
-        });
+        };
+        set_camera(&arena_camera);
 
         draw_arena_background(
             &world,
@@ -1109,15 +1183,27 @@ async fn main() {
         });
 
         if menu_visible {
+            let behind = if screen == AppScreen::TitleMenu {
+                // The title screen covers the playfield with the plain backdrop.
+                set_camera(&backdrop_camera);
+                draw_backdrop(&world, theme, &neb_mat, &starfield, backdrop_drawn, time);
+                MenuBackdrop::Title(None)
+            } else {
+                MenuBackdrop::Game
+            };
             draw_menu(
                 &menu,
                 menu_model.current(),
                 theme,
                 i18n,
                 &ui_font,
-                arena_w,
-                arena_h,
+                MenuFrame {
+                    backdrop: behind,
+                    anim: &mut menu_anim,
+                    time,
+                },
             );
+            set_camera(&arena_camera);
             // Toasts stay readable over the menu panel.
             effects.draw_popups(&ui_font);
         }

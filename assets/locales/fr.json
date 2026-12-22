@@ -12,7 +12,20 @@
         "satisfaction": "MODE SATISFACTION",
         "editor": "ÉDITEUR",
         "options": "OPTIONS",
-        "quit": "QUITTER"
+        "quit": "QUITTER",
+        "library": "MES NIVEAUX",
+        "daily": "DÉFI DU JOUR",
+        "play": "JOUER",
+        "continue": "CONTINUER"
+      },
+      "daily": {
+        "done": "RÉUSSI - SÉRIE {count}",
+        "streak": "SÉRIE {count}"
+      },
+      "continue_line": "Secteur {number} - {name}",
+      "progress": {
+        "title": "VOTRE PROGRESSION",
+        "next_trail": "PROCHAINE TRAÎNÉE : {name} ({have}/{need})"
       }
     },
     "common": {
@@ -42,14 +55,19 @@
         "language": "LANGUE",
         "renderer": "RENDU",
         "sfx": "EFFETS SONORES",
-        "music": "MUSIQUE"
+        "music": "MUSIQUE",
+        "reduce_motion": "MOUVEMENTS RÉDUITS",
+        "trail": "TRAÎNÉE"
       },
       "value": {
         "on": "ACTIVÉ",
-        "off": "DÉSACTIVÉ"
+        "off": "DÉSACTIVÉ",
+        "auto": "AUTO"
       },
       "button": {
-        "controls": "COMMANDES"
+        "controls": "COMMANDES",
+        "minus": "-",
+        "plus": "+"
       }
     },
     "controls": {
@@ -88,6 +106,20 @@
         "full": "BIBLIOTHÈQUE PLEINE",
         "deleted": "NIVEAU SUPPRIMÉ"
       }
+    },
+    "shared": {
+      "title": "QUELQU'UN VOUS A PARTAGÉ UN NIVEAU",
+      "button": {
+        "play": "JOUER",
+        "save": "ENREGISTRER DANS MES NIVEAUX",
+        "dismiss": "PAS MAINTENANT"
+      }
+    },
+    "touch_help": {
+      "move": "Glissez le doigt sur la bande de commande pour déplacer la raquette",
+      "launch": "Touchez LANCER pour libérer la balle et tirer au laser",
+      "vortex": "Maintenez VORTEX pour courber la course des balles",
+      "pause": "Touchez PAUSE pour arrêter la partie à tout moment"
     }
   },
   "campaigns": {
@@ -121,7 +153,8 @@
     "editor_hint": "[F4] Éditeur",
     "mute_hint": "[M] Sons  [B] Musique",
     "pause_hint": "[P / ÉCHAP] Pause",
-    "restart_hint": "[R] Recommencer"
+    "restart_hint": "[R] Recommencer",
+    "motion_hint": "[F6] Mouvements réduits"
   },
   "dev": {
     "badge": "DEV",

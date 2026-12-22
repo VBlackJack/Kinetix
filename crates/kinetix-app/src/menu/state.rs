@@ -90,6 +90,18 @@ impl Menu {
         self.last_pointer = pointer;
     }
 
+    /// Shows the offer of a received level over Home, focused on Play. Back and Escape decline.
+    pub fn open_shared(&mut self, pointer: Option<(f32, f32)>) {
+        *self = Self::new();
+        self.stack.push(Frame {
+            page: PageId::Home,
+            focus: 0,
+            list_page: 0,
+        });
+        self.page = PageId::Shared;
+        self.last_pointer = pointer;
+    }
+
     /// Shows `page` the way a player gets there from Home: Back returns to Home with the button
     /// that leads to `page` focused. Home and Pause open as their own roots. A page no enabled
     /// Home button leads to is not opened: the menu stays on Home.
@@ -244,6 +256,10 @@ impl Menu {
         }
 
         if input.escape {
+            if self.page == PageId::Shared {
+                self.go_back();
+                return MenuAction::DismissShared;
+            }
             return self.go_back();
         }
         if input.enter {
@@ -278,11 +294,15 @@ impl Menu {
         if !widget.enabled {
             return MenuAction::None;
         }
-        match widget.activation {
+        self.perform(widget.activation, widget.role, model)
+    }
+
+    fn perform(&mut self, activation: Activation, role: Role, model: &MenuModel) -> MenuAction {
+        match activation {
             Activation::Navigate(page) => self.navigate(page, model),
             Activation::Back => self.go_back(),
             Activation::Page(step) => {
-                self.turn_page(model, widget.role, step);
+                self.turn_page(model, role, step);
                 MenuAction::None
             }
             Activation::Emit(MenuAction::DeleteLibrary(id)) => {
@@ -293,6 +313,10 @@ impl Menu {
                     self.armed_delete = Some(id);
                     MenuAction::None
                 }
+            }
+            Activation::Emit(action @ (MenuAction::SaveShared | MenuAction::DismissShared)) => {
+                self.go_back();
+                action
             }
             Activation::Emit(action) => {
                 if action == MenuAction::CycleRenderer {
@@ -391,6 +415,10 @@ impl Menu {
         if count == 0 {
             return;
         }
+        // Focus parked on a minus / plus button counts as being on its row.
+        if let Role::Step(owner) = layout.widgets[self.focus].role {
+            self.focus = owner;
+        }
         // Focus parked on a pointer-only paging button comes back to the last focusable widget.
         if self.focus >= count {
             self.focus = count - 1;
@@ -437,25 +465,56 @@ impl Menu {
     }
 
     fn lateral(&mut self, layout: &PageLayout, right: bool, model: &MenuModel) -> MenuAction {
-        let Some(widget) = layout.widgets.get(self.focus) else {
-            return MenuAction::None;
+        let index = match layout.widgets.get(self.focus).map(|w| w.role) {
+            Some(Role::Step(owner)) => owner,
+            Some(_) => self.focus,
+            None => return MenuAction::None,
         };
-        if widget.adjust {
-            return self.activate(layout, self.focus, model);
+        self.focus = index;
+        let widget = &layout.widgets[index];
+        if let Some((down, up)) = widget.sides {
+            return if right { up } else { down };
         }
-        if self.page == PageId::Library {
-            match (widget.role, right) {
-                (Role::Item(row), true) => {
-                    if layout.widgets.get(self.focus + 1).map(|w| w.role) == Some(Role::Delete(row))
-                    {
-                        self.focus += 1;
-                    }
-                }
-                (Role::Delete(_), false) => self.focus = self.focus.saturating_sub(1),
-                _ => {}
-            }
+        if widget.adjust {
+            return self.activate(layout, index, model);
+        }
+        if let Some(next) = neighbour(layout, index, right) {
+            self.focus = next;
+        } else {
+            self.turn_at_edge(model, layout, right);
         }
         MenuAction::None
+    }
+
+    /// Left / Right past the outer column shows the neighbouring list page, on the same row.
+    fn turn_at_edge(&mut self, model: &MenuModel, layout: &PageLayout, right: bool) {
+        let (Role::Item(abs) | Role::Delete(abs)) = layout.widgets[self.focus].role else {
+            return;
+        };
+        let target = if right {
+            (layout.list_page + 1 < layout.page_count).then(|| layout.list_page + 1)
+        } else {
+            layout.list_page.checked_sub(1)
+        };
+        let Some(list_page) = target else {
+            return;
+        };
+        let rows = layout.column_len.max(1);
+        let row = abs.saturating_sub(layout.list_page * layout.page_size) % rows;
+        self.list_page = list_page;
+        let moved = self.layout(model);
+        let range = moved.item_range();
+        if range.is_empty() {
+            return;
+        }
+        // Entering from the left lands in the first column, from the right in the last one.
+        let column_start = if right {
+            0
+        } else {
+            (range.len() - 1) / rows * rows
+        };
+        let item = (range.start + column_start + row).min(range.end - 1);
+        self.focus = moved.widget_for_item(item).unwrap_or(0);
     }
 
     fn jump(&mut self, model: &MenuModel, jump: Jump) {
@@ -486,6 +545,35 @@ impl Menu {
         };
         self.focus = moved.widget_for_item(abs).unwrap_or(0);
     }
+}
+
+/// The closest focusable widget beside `from`, on the same line.
+fn neighbour(layout: &PageLayout, from: usize, right: bool) -> Option<usize> {
+    let origin = layout.widgets.get(from)?.rect;
+    let centre = |r: super::widgets::UiRect| (r.x + r.w * 0.5, r.y + r.h * 0.5);
+    let (ox, oy) = centre(origin);
+    layout
+        .widgets
+        .iter()
+        .take(layout.focusable_count())
+        .enumerate()
+        .filter(|(i, w)| {
+            let r = w.rect;
+            let beside = if right {
+                r.x >= origin.x + origin.w
+            } else {
+                r.x + r.w <= origin.x
+            };
+            *i != from && beside && r.y < origin.y + origin.h && origin.y < r.y + r.h
+        })
+        .min_by(|(_, a), (_, b)| {
+            let distance = |r| {
+                let (x, y) = centre(r);
+                (x - ox).abs() + (y - oy).abs()
+            };
+            distance(a.rect).total_cmp(&distance(b.rect))
+        })
+        .map(|(i, _)| i)
 }
 
 #[cfg(test)]
