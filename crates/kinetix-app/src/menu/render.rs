@@ -25,7 +25,7 @@ use super::model::MenuModel;
 use super::shapes;
 use super::state::Menu;
 use super::widgets::{
-    fit_to_sizes, Align, ChapterCard, Content, Decor, MedalKind, PageId, PageLayout, Role,
+    fit_to_sizes, Align, ChapterCard, Content, Decor, Label, MedalKind, PageId, PageLayout, Role,
     SectorCard, TextItem, Tone, UiRect, Widget, MENU_FONT_SIZES, PANEL_BORDER, PANEL_RADIUS,
     SIZE_HOME_TITLE,
 };
@@ -73,7 +73,13 @@ const PILL_FRAME_ALPHA: f32 = 0.22;
 const PILL_FRAME: f32 = 1.5;
 const DIM_TEXT_ALPHA: f32 = 0.66;
 const TRACK_ALPHA: f32 = 0.16;
-const PIP_OFF_ALPHA: f32 = 0.2;
+const BAND_EDGE: f32 = 3.0;
+const CHAPTER_MEDAL: f32 = 24.0;
+const TIME_SIZE: u16 = 22;
+const CHIP_PAD: f32 = 6.0;
+const CAP_PAD: f32 = 12.0;
+const CAP_GAP: f32 = 8.0;
+const CAP_RADIUS: f32 = 7.0;
 /// Veils over the title painting. Home stays light: on landscape screens only the side of the
 /// menu column is shaded, on portrait screens the shade grows towards the bottom.
 const HOME_SIDE_SHADE: [u8; 4] = [5, 4, 15, 175];
@@ -499,13 +505,32 @@ impl Painter<'_> {
 
     fn chapter(&self, widget: &Widget, card: &ChapterCard, ink: Ink) {
         let UiRect { x, y, w, h } = widget.rect;
-        if card.band[3] > 0 {
-            let band = rgba([card.band[0], card.band[1], card.band[2], u8::MAX]);
+        let [upper, lower] = card
+            .stripe
+            .map(|[r, g, b, _]| with_alpha(rgba([r, g, b, u8::MAX]), ink.alpha));
+        let stripe = UiRect::new(x + BAND_INSET, y + BAND_INSET, BAND_W, h - 2.0 * BAND_INSET);
+        if ink.filled {
+            // A dark edge keeps the world colours apart from the accent fill.
             shapes::fill_rounded(
-                UiRect::new(x + BAND_INSET, y + BAND_INSET, BAND_W, h - 2.0 * BAND_INSET),
-                BAND_W * 0.5,
-                with_alpha(band, ink.alpha),
+                UiRect::new(
+                    stripe.x - BAND_EDGE,
+                    stripe.y - BAND_EDGE,
+                    stripe.w + 2.0 * BAND_EDGE,
+                    stripe.h + 2.0 * BAND_EDGE,
+                ),
+                BAND_W * 0.5 + BAND_EDGE,
+                rgba(PANEL_COLOR),
             );
+        }
+        shapes::fill_rounded(stripe, BAND_W * 0.5, upper);
+        if card.stripe[0] != card.stripe[1] {
+            let half = UiRect::new(
+                stripe.x,
+                stripe.y + stripe.h * 0.5,
+                stripe.w,
+                stripe.h * 0.5,
+            );
+            shapes::fill_rounded(half, BAND_W * 0.5, lower);
         }
         let left = x + BAND_INSET + BAND_W + 14.0;
         let right = x + w - 16.0;
@@ -553,12 +578,13 @@ impl Painter<'_> {
                 );
                 shapes::medal(
                     MedalKind::Cleared,
-                    right - width - 16.0,
+                    right - width - CHAPTER_MEDAL * 0.5 - 6.0,
                     row - 8.0,
-                    18.0,
-                    ink.value,
+                    CHAPTER_MEDAL,
+                    won > 0,
+                    ink.alpha,
                 );
-                width + 40.0
+                width + CHAPTER_MEDAL + 22.0
             }
             None => 0.0,
         };
@@ -570,11 +596,17 @@ impl Painter<'_> {
             ink.main,
         );
         let bar_w = right - medals_w - count_w - 16.0 - left;
+        // The bar wears the colour of the world, on a dark track over the accent fill.
+        let track = if ink.filled {
+            rgba(PANEL_COLOR)
+        } else {
+            with_alpha(ink.main, TRACK_ALPHA)
+        };
         shapes::bar(
             UiRect::new(left, row - 13.0, bar_w, 9.0),
             card.cleared as f32 / card.total.max(1) as f32,
-            with_alpha(ink.main, TRACK_ALPHA),
-            ink.value,
+            track,
+            upper,
         );
     }
 
@@ -612,7 +644,7 @@ impl Painter<'_> {
             ink.value,
         );
         let left = x + number_w + 12.0;
-        let pip = (h * 0.34).clamp(18.0, 30.0);
+        let pip = (h * 0.38).clamp(22.0, 34.0);
         let pips_w = 3.0 * pip + 2.0 * 6.0 + 18.0;
         let right = x + w - 12.0;
         let name = widget.label.resolve(self.i18n);
@@ -631,12 +663,33 @@ impl Painter<'_> {
                     ink,
                     ink.main,
                 );
+                let baseline = y + h * 0.83;
+                let soft = if ink.filled {
+                    // A dark chip keeps the small time readable on the accent fill.
+                    let width = text_width(self.font, second, TIME_SIZE).min(name_w);
+                    let chip = f32::from(TIME_SIZE);
+                    // Short rows: the chip stops under the name.
+                    let top = (baseline - chip * 0.9).max(y + h * 0.45 + 3.0);
+                    shapes::fill_rounded(
+                        UiRect::new(
+                            left - CHIP_PAD,
+                            top,
+                            width + 2.0 * CHIP_PAD,
+                            baseline + chip * 0.22 - top,
+                        ),
+                        CHIP_PAD,
+                        rgba(PANEL_COLOR),
+                    );
+                    rgba(FOCUS_TEXT_LIGHT)
+                } else {
+                    ink.soft
+                };
                 self.line(
                     second,
-                    (left, y + h * 0.83),
-                    (21, name_w, Align::Left),
+                    (left, baseline),
+                    (TIME_SIZE, name_w, Align::Left),
                     ink,
-                    ink.soft,
+                    soft,
                 );
             }
             None => {
@@ -666,12 +719,7 @@ impl Painter<'_> {
         ];
         for (i, (kind, earned)) in kinds.into_iter().enumerate() {
             let cx = right - (2 - i) as f32 * (pip + 6.0) - pip * 0.5;
-            let color = if earned {
-                ink.value
-            } else {
-                with_alpha(ink.main, PIP_OFF_ALPHA)
-            };
-            shapes::medal(kind, cx, y + h * 0.5, pip, color);
+            shapes::medal(kind, cx, y + h * 0.5, pip, earned, ink.alpha);
         }
     }
 
@@ -716,6 +764,46 @@ impl Painter<'_> {
         }
     }
 
+    /// Rounded key caps side by side, the last one ending at `at.0`; narrower columns shrink the
+    /// names rather than overflow.
+    fn key_caps(&self, caps: &[Label], at: (f32, f32), room: (f32, f32), size: u16) {
+        let names: Vec<String> = caps.iter().map(|c| c.resolve(self.i18n)).collect();
+        let (max_w, h) = room;
+        let count = names.len().max(1) as f32;
+        let natural: Vec<f32> = names
+            .iter()
+            .map(|n| (text_width(self.font, n, size) + 2.0 * CAP_PAD).max(h))
+            .collect();
+        let room_w = max_w - CAP_GAP * (count - 1.0);
+        let shrink = (room_w / natural.iter().sum::<f32>()).min(1.0);
+        let widths: Vec<f32> = natural.iter().map(|w| w * shrink).collect();
+        let total: f32 = widths.iter().sum::<f32>() + CAP_GAP * (count - 1.0);
+        let mut x = at.0 - total;
+        for (name, width) in names.iter().zip(widths) {
+            shapes::framed(
+                UiRect::new(x, at.1 - h * 0.5, width, h),
+                CAP_RADIUS,
+                PILL_FRAME,
+                rgba(IDLE_PILL_COLOR),
+                with_alpha(self.palette.border, PILL_FRAME_ALPHA),
+            );
+            draw_fitted(
+                self.font,
+                name,
+                FitSpec {
+                    x: x + width * 0.5,
+                    y: at.1 + f32::from(size) * BASELINE_FACTOR,
+                    preferred: size,
+                    limit: width - CAP_PAD,
+                    align: Align::Center,
+                    color: self.palette.primary,
+                    shadow: false,
+                },
+            );
+            x += width + CAP_GAP;
+        }
+    }
+
     fn decor(&self, layout: &PageLayout) {
         let palette = self.palette;
         for decor in &layout.decor {
@@ -739,14 +827,15 @@ impl Painter<'_> {
                     size,
                     kind,
                     earned,
-                } => {
-                    let color = if earned {
-                        palette.accent
-                    } else {
-                        with_alpha(palette.primary, PIP_OFF_ALPHA)
-                    };
-                    shapes::medal(kind, cx, cy, size, color);
-                }
+                } => shapes::medal(kind, cx, cy, size, earned, 1.0),
+                Decor::Keys {
+                    right,
+                    cy,
+                    h,
+                    max_w,
+                    size,
+                    ref caps,
+                } => self.key_caps(caps, (right, cy), (max_w, h), size),
             }
         }
     }

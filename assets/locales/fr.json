@@ -24,7 +24,9 @@
       },
       "continue_line": "Secteur {number} - {name}",
       "progress": {
-        "next_trail": "À DÉBLOQUER : {name} ({have}/{need})"
+        "next_trail": "PROCHAINE TRAÎNÉE : {name} ({have}/{need} médailles)",
+        "next_trail_name": "PROCHAINE TRAÎNÉE : {name}",
+        "next_trail_count": "{have}/{need} médailles"
       }
     },
     "common": {
@@ -70,7 +72,33 @@
       }
     },
     "controls": {
-      "title": "COMMANDES"
+      "title": "COMMANDES",
+      "group": {
+        "play": "JEU",
+        "display": "SON ET AFFICHAGE",
+        "tools": "OUTILS"
+      },
+      "key": {
+        "space": "Espace",
+        "left_click": "Clic gauche",
+        "right_click": "Clic droit",
+        "shift": "Maj",
+        "esc": "Échap"
+      },
+      "action": {
+        "launch": "Lancer, tirer",
+        "vortex": "Vortex (maintenir)",
+        "pause": "Pause",
+        "restart": "Recommencer",
+        "title_menu": "Menu titre",
+        "sounds": "Activer les sons",
+        "music": "Activer la musique",
+        "theme": "Changer de style",
+        "language": "Langue EN/FR",
+        "motion": "Mouvements réduits",
+        "editor": "Éditeur de niveaux",
+        "next_sector": "Secteur suivant"
+      }
     },
     "pause": {
       "title": "PAUSE",

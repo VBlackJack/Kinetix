@@ -124,47 +124,45 @@ pub(super) fn bar(r: UiRect, frac: f32, track: Color, fill: Color) {
     }
 }
 
-/// Outline of a medal in a box of side 1 centred on the origin.
-fn medal_outline(kind: MedalKind) -> &'static [(f32, f32)] {
-    match kind {
-        // A disc is drawn as a polygon of its own.
-        MedalKind::Cleared => &[],
-        MedalKind::Flawless => &[
-            (-0.42, -0.44),
-            (0.42, -0.44),
-            (0.42, 0.02),
-            (0.24, 0.32),
-            (0.0, 0.50),
-            (-0.24, 0.32),
-            (-0.42, 0.02),
-        ],
-        MedalKind::Fast => &[
-            (0.06, -0.50),
-            (-0.34, 0.08),
-            (-0.04, 0.08),
-            (-0.12, 0.50),
-            (0.34, -0.12),
-            (0.04, -0.12),
-            (0.24, -0.50),
-        ],
-    }
-}
+/// Gold of an earned medal and grey of a missing one, as on the end-of-sector card.
+const MEDAL_GOLD: [u8; 4] = [255, 205, 70, 255];
+const MEDAL_GREY: [u8; 4] = [95, 102, 130, 255];
+/// Dark face of the medal, which keeps it readable on any background.
+const MEDAL_FACE: [u8; 4] = [10, 12, 26, 242];
+const MEDAL_FACE_SHARE: f32 = 0.84;
+const MEDAL_STROKE: f32 = 0.22;
+const MEDAL_SIDES: u8 = 28;
 
-/// A medal pip: cleared is a disc, flawless a shield, fast a bolt.
-pub(super) fn medal(kind: MedalKind, cx: f32, cy: f32, size: f32, color: Color) {
-    let at = |(x, y): (f32, f32)| vec2(cx + x * size, cy + y * size);
+/// A medal of diameter `size` with the symbol of the end card: a check mark for a cleared sector,
+/// a diamond for a flawless one, a bolt for a fast one.
+pub(super) fn medal(kind: MedalKind, cx: f32, cy: f32, size: f32, earned: bool, alpha: f32) {
+    let tint = |c: [u8; 4]| Color::from_rgba(c[0], c[1], c[2], (f32::from(c[3]) * alpha) as u8);
+    let ink = tint(if earned { MEDAL_GOLD } else { MEDAL_GREY });
+    let r = size * 0.5;
+    draw_poly(cx, cy, MEDAL_SIDES, r, 0.0, ink);
+    draw_poly(
+        cx,
+        cy,
+        MEDAL_SIDES,
+        r * MEDAL_FACE_SHARE,
+        0.0,
+        tint(MEDAL_FACE),
+    );
+    let p = |x: f32, y: f32| vec2(cx + x * r, cy + y * r);
     match kind {
-        MedalKind::Cleared => draw_poly(cx, cy, 24, size * 0.42, 0.0, color),
+        MedalKind::Cleared => {
+            let stroke = r * MEDAL_STROKE;
+            let line = |a: Vec2, b: Vec2| draw_line(a.x, a.y, b.x, b.y, stroke, ink);
+            line(p(-0.48, 0.0), p(-0.1, 0.36));
+            line(p(-0.1, 0.36), p(0.5, -0.32));
+        }
         MedalKind::Flawless => {
-            let points: Vec<Vec2> = medal_outline(kind).iter().copied().map(at).collect();
-            fan(at((0.0, 0.0)), &points, color);
+            draw_triangle(p(-0.5, 0.0), p(0.0, -0.6), p(0.5, 0.0), ink);
+            draw_triangle(p(-0.5, 0.0), p(0.0, 0.6), p(0.5, 0.0), ink);
         }
         MedalKind::Fast => {
-            let p: Vec<Vec2> = medal_outline(kind).iter().copied().map(at).collect();
-            // The bolt is concave: two halves split along its waist.
-            for [a, b, c] in [[0, 1, 2], [0, 2, 5], [0, 5, 6], [2, 3, 4], [2, 4, 5]] {
-                draw_triangle(p[a], p[b], p[c], color);
-            }
+            draw_triangle(p(0.22, -0.66), p(-0.42, 0.12), p(0.08, 0.12), ink);
+            draw_triangle(p(-0.22, 0.66), p(0.42, -0.12), p(-0.08, -0.12), ink);
         }
     }
 }
@@ -214,4 +212,22 @@ pub(super) fn crown(cx: f32, cy: f32, size: f32, color: Color) {
         0.22 * size,
         color,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TUNING: &str = include_str!("../tuning.rs");
+
+    #[test]
+    fn the_medal_colours_are_those_of_the_end_card() {
+        for (name, [r, g, b, a]) in [
+            ("MEDAL_GOLD_COLOR", MEDAL_GOLD),
+            ("MEDAL_MISSING_COLOR", MEDAL_GREY),
+        ] {
+            let line = format!("pub const {name}: [u8; 4] = [{r}, {g}, {b}, {a}];");
+            assert!(TUNING.contains(&line), "{line}");
+        }
+    }
 }

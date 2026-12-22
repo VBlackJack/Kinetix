@@ -221,7 +221,8 @@ pub struct ChapterCard {
     pub total: usize,
     /// Medals won and available; `None` when unknown.
     pub medals: Option<(u32, u32)>,
-    pub band: [u8; 4],
+    /// Upper and lower colour of the accent stripe: the look of the world.
+    pub stripe: [[u8; 4]; 2],
 }
 
 /// What a sector card shows besides its name.
@@ -315,6 +316,15 @@ pub enum Decor {
         size: f32,
         kind: MedalKind,
         earned: bool,
+    },
+    /// Key caps of one control, drawn side by side and ending at `right`.
+    Keys {
+        right: f32,
+        cy: f32,
+        h: f32,
+        max_w: f32,
+        size: u16,
+        caps: Vec<Label>,
     },
 }
 
