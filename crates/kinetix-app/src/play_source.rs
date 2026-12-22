@@ -31,6 +31,8 @@ pub enum PlaySource {
     EditorTest,
     /// The daily board of `day` (days since 1970-01-01 UTC), captured when the run started.
     Daily { day: u32 },
+    /// A board received through a share link.
+    Shared,
 }
 
 impl PlaySource {
@@ -39,7 +41,7 @@ impl PlaySource {
         match self {
             Self::Campaign => PackRules::CAMPAIGN,
             Self::Satisfaction => PackRules::non_campaign(false),
-            Self::Library(_) | Self::EditorTest | Self::Daily { .. } => {
+            Self::Library(_) | Self::EditorTest | Self::Daily { .. } | Self::Shared => {
                 PackRules::non_campaign(true)
             }
         }
@@ -93,6 +95,7 @@ mod tests {
             PlaySource::Satisfaction,
             PlaySource::Library(1),
             PlaySource::EditorTest,
+            PlaySource::Shared,
         ] {
             assert!(progress_frozen(source, false));
             assert!(progress_frozen(source, true));

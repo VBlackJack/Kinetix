@@ -317,6 +317,13 @@
     const modalClose = document.getElementById("kinetix-modal-close");
     let modalMode = null;
     let pendingImportedCode = null;
+    // Fragment of the address not yet handed to the game (a share link).
+    let pendingFragment = null;
+    function captureFragment() {
+      if (window.location.hash.length > 1) pendingFragment = window.location.hash;
+    }
+    captureFragment();
+    window.addEventListener("hashchange", captureFragment);
     // Only default to touch on pure coarse-pointer devices (never on touchscreen laptops/desktops with a mouse).
     let touchDeviceDetected = Boolean(
       window.matchMedia &&
@@ -705,6 +712,41 @@
             return 2;
           } catch (_) {
             return 0;
+          }
+        };
+        // The fragment of a share link and the address of the page, read in two steps: length,
+        // then bytes. Reading the fragment consumes it and removes it from the address bar.
+        const writeBytes = (bytes, bufPtr, bufCap) => {
+          if (bytes.length > bufCap) return -1;
+          new Uint8Array(wasm_memory.buffer, bufPtr, bytes.length).set(bytes);
+          return bytes.length;
+        };
+        const pageAddress = () => window.location.href.split("#")[0].split("?")[0];
+        importObject.env.kinetix_fragment_len = function () {
+          try {
+            return pendingFragment ? new TextEncoder().encode(pendingFragment).length : 0;
+          } catch (_) {
+            return 0;
+          }
+        };
+        importObject.env.kinetix_fragment_read = function (bufPtr, bufCap) {
+          try {
+            const bytes = new TextEncoder().encode(pendingFragment || "");
+            pendingFragment = null;
+            history.replaceState(history.state, "", window.location.pathname + window.location.search);
+            return writeBytes(bytes, bufPtr, bufCap);
+          } catch (_) {
+            return -1;
+          }
+        };
+        importObject.env.kinetix_address_len = function () {
+          return new TextEncoder().encode(pageAddress()).length;
+        };
+        importObject.env.kinetix_address_read = function (bufPtr, bufCap) {
+          try {
+            return writeBytes(new TextEncoder().encode(pageAddress()), bufPtr, bufCap);
+          } catch (_) {
+            return -1;
           }
         };
         importObject.env.kinetix_request_import_level = function (

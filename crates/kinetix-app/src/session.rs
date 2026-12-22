@@ -33,8 +33,8 @@ use kinetix_core::physics::{GameWorld, SessionStatus};
 pub(crate) struct Session {
     /// Where the board being played comes from.
     pub(crate) source: PlaySource,
-    /// Share code of the board a test play started from the editor with: restarting an editor
-    /// test imports it again instead of loading a campaign sector.
+    /// Share code of the custom board in play (an editor test or a shared level): restarting it
+    /// imports the code again instead of loading a campaign sector.
     pub(crate) editor_snapshot: Option<String>,
 }
 
@@ -159,7 +159,8 @@ pub(crate) fn levels_for<'a>(
         PlaySource::Campaign
         | PlaySource::Library(_)
         | PlaySource::EditorTest
-        | PlaySource::Daily { .. } => campaign,
+        | PlaySource::Daily { .. }
+        | PlaySource::Shared => campaign,
     }
 }
 
@@ -219,6 +220,21 @@ pub(crate) fn start_library_level(
     Ok(())
 }
 
+/// Starts a level received through a share link as a fresh run on a custom board. On a code
+/// that no longer imports, the world and the session are left untouched.
+pub(crate) fn start_shared_level(
+    session: &mut Session,
+    world: &mut GameWorld,
+    code: &str,
+) -> Result<(), LevelCodeError> {
+    world.import_level_code(code)?;
+    session.source = PlaySource::Shared;
+    session.editor_snapshot = Some(code.to_owned());
+    world.lives = world.config.gameplay.initial_lives;
+    world.score = 0;
+    Ok(())
+}
+
 /// What restarting the current board did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RestartOutcome {
@@ -251,6 +267,12 @@ pub(crate) fn restart_current(
         PlaySource::EditorTest => {
             let Some(code) = &session.editor_snapshot else {
                 return RestartOutcome::ToEditor;
+            };
+            reload_custom_board(world, code);
+        }
+        PlaySource::Shared => {
+            let Some(code) = &session.editor_snapshot else {
+                return RestartOutcome::ToTitle(PageId::Home);
             };
             reload_custom_board(world, code);
         }
@@ -342,6 +364,7 @@ pub(crate) fn victory_outcome(
         PlaySource::Satisfaction => VictoryOutcome::ToTitle(PageId::Satisfaction),
         PlaySource::Library(_) => VictoryOutcome::ToTitle(PageId::Library),
         PlaySource::Daily { .. } => VictoryOutcome::ToTitle(PageId::Daily),
+        PlaySource::Shared => VictoryOutcome::ToTitle(PageId::Shared),
     }
 }
 
@@ -367,7 +390,7 @@ pub(crate) fn level_label<'a>(
     editor_label: &'a str,
 ) -> (usize, &'a str) {
     match source {
-        PlaySource::EditorTest => (1, editor_label),
+        PlaySource::EditorTest | PlaySource::Shared => (1, editor_label),
         PlaySource::Library(id) => library
             .entries
             .iter()
@@ -1950,5 +1973,38 @@ mod tests {
         assert_eq!(world.score, 0);
         assert_eq!(drops(&mut world), first, "a restart replays the same board");
         assert_eq!(world.max_unlocked_level, 0);
+    }
+
+    #[test]
+    fn a_shared_level_restarts_from_its_code_and_never_saves_progress() {
+        let config: kinetix_core::config::GameConfig =
+            serde_json::from_str(include_str!("../../../assets/config/game_config.json"))
+                .expect("config");
+        let pack: kinetix_core::config::LevelPack =
+            serde_json::from_str(include_str!("../../../assets/config/levels.json"))
+                .expect("levels");
+        let mut world = GameWorld::new(config, &pack.levels);
+        let mut session = Session::campaign();
+        let mut dev = DevState::default();
+        world.score = 900;
+        start_shared_level(&mut session, &mut world, "KTX1:111").expect("valid code");
+        assert_eq!(session.source, PlaySource::Shared);
+        assert_eq!((world.score, world.bricks.len()), (0, 3));
+        assert!(!world.is_campaign_board());
+        world.bricks.clear();
+        let outcome = restart_current(
+            &session,
+            &mut world,
+            &mut dev,
+            &pack.levels,
+            &[],
+            &Library::default(),
+        );
+        assert_eq!(outcome, RestartOutcome::Restarted);
+        assert_eq!(world.bricks.len(), 3);
+        assert_eq!(
+            victory_outcome(session.source, &world, pack.levels.len(), 0),
+            VictoryOutcome::ToTitle(PageId::Shared)
+        );
     }
 }

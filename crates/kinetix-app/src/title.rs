@@ -245,6 +245,12 @@ pub(crate) fn continue_info(
     })
 }
 
+/// Name shown on the page offering a received level.
+pub(crate) fn shared_name(i18n: &I18nCatalog, bricks: usize) -> String {
+    i18n.t("menu.shared.bricks")
+        .replace("{count}", &bricks.to_string())
+}
+
 /// What the Home entry and the page of the daily board show.
 pub(crate) struct DailyView {
     pub(crate) info: DailyInfo,

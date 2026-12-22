@@ -27,5 +27,6 @@ pub mod records;
 pub mod run_record;
 pub mod satisfaction;
 pub mod share_link;
+pub mod shared_level;
 pub mod storage;
 pub mod trails;

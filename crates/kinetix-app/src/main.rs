@@ -30,7 +30,7 @@ mod vfx;
 
 use audio::{
     is_touch_device, pointer_lock_active, set_document_lang, set_pointer_bounds, set_resume_mask,
-    share_text, sync_pointer_x, Shared, SoundBank,
+    share_text, sync_pointer_x, take_fragment, Shared, SoundBank,
 };
 use dev::{handle_dev_keys, toggle_dev_mode, DevKeys, DevState, ProgressGuard};
 use editor_input::{handle_editor_input, EditorContext};
@@ -52,6 +52,7 @@ use kinetix_app::menu::{
 use kinetix_app::persistence::{load_progress, load_settings, save_settings, Settings};
 use kinetix_app::play_source::PlaySource;
 use kinetix_app::satisfaction::{level_names, satisfaction_levels as combined_satisfaction_levels};
+use kinetix_app::shared_level::{from_fragment, SharedOffer};
 use kinetix_core::config::{GameConfig, LevelPack, ThemeRegistry};
 use kinetix_core::i18n::{I18nCatalog, Language};
 use kinetix_core::level_code::LevelCodeError;
@@ -76,16 +77,16 @@ use render::{
 use resume::{mask_restart_confirm, resume_mask_for, MenuPlay};
 use session::{
     advance_after_victory, apply_session_pause_action, delete_library_level, enter_editor,
-    level_label, live_campaign_sector, restart_current, resume_live_run, start_daily,
-    start_editor_test, start_library_level, start_run_from_title, start_satisfaction,
-    sync_progress, victory_continues, victory_outcome, LibraryOutcome, PauseOutcome,
-    RestartOutcome, SaveTracker, Session, VictoryOutcome,
+    level_label, live_campaign_sector, restart_current, resume_live_run, save_board_to_library,
+    start_daily, start_editor_test, start_library_level, start_run_from_title, start_satisfaction,
+    start_shared_level, sync_progress, victory_continues, victory_outcome, LibraryOutcome,
+    PauseOutcome, RestartOutcome, SaveTracker, Session, VictoryOutcome,
 };
 use title::{
     add_menu_details, build_menu_model, build_worlds, continue_info, continue_sector,
     daily_share_text, daily_view, is_sector_unlocked, open_menu_page, pointer_frame,
-    read_menu_input, shareable_day, MenuDetails, MenuModelCache, MenuModelKey, MenuModelSource,
-    WheelPager,
+    read_menu_input, shareable_day, shared_name, MenuDetails, MenuModelCache, MenuModelKey,
+    MenuModelSource, WheelPager,
 };
 use tuning::*;
 use vfx::{additive_material, nebula_material, Starfield, WarpGrid};
@@ -370,6 +371,10 @@ async fn main() {
     let mut menu_model = MenuModelCache::new();
     // Sector started last from the menu, focused first when its world is opened again.
     let mut last_started_sector: Option<usize> = None;
+    // A level received through a share link, until it is saved or declined.
+    let mut shared_offer: Option<SharedOffer> = None;
+    // True while the offer page still has to be shown.
+    let mut shared_waiting = false;
     // True while the power-up generator holds the seed of a daily board.
     let mut daily_seeded = false;
     // True once a campaign run was played, so that Continue may take it up again.
@@ -453,6 +458,27 @@ async fn main() {
             arena_pointer,
             now_sec,
         });
+
+        // A share link never starts anything by itself: it opens the offer page.
+        if let Some(fragment) = take_fragment() {
+            match from_fragment(&fragment, &config, &level_pack.levels) {
+                Some(Ok(offer)) => {
+                    shared_offer = Some(offer);
+                    shared_waiting = true;
+                }
+                Some(Err(err)) => effects.push_error(i18n, &err),
+                None => {}
+            }
+        }
+        // The page waits until the editor is left; a game in progress is paused for it.
+        if shared_waiting && screen != AppScreen::Editor {
+            if screen == AppScreen::InGame && world.status == SessionStatus::Playing {
+                world.status = SessionStatus::Paused;
+            }
+            screen = AppScreen::TitleMenu;
+            menu.open_shared(arena_pointer);
+            shared_waiting = false;
+        }
 
         let dev_toggled = toggle_dev_mode(&mut dev_state, &mut effects, i18n, theme);
         let DevKeys {
@@ -625,6 +651,9 @@ async fn main() {
                 world.max_unlocked_level == 0,
             );
             let view = daily_view(i18n, &level_pack.levels, &profile.daily, today);
+            model.shared_level = shared_offer
+                .as_ref()
+                .map(|offer| shared_name(i18n, offer.bricks));
             model.daily = Some(view.info);
             model.daily_summary = view.summary;
             model.daily_shareable = view.shareable;
@@ -754,6 +783,36 @@ async fn main() {
                             };
                             effects.push_library_toast(i18n, theme, &outcome);
                         }
+                        MenuAction::PlayShared => {
+                            if let Some(offer) = &shared_offer {
+                                match start_shared_level(&mut session, &mut world, &offer.code) {
+                                    Ok(()) => {
+                                        menu.open_home(arena_pointer);
+                                        screen = AppScreen::InGame;
+                                    }
+                                    Err(err) => effects.push_error(i18n, &err),
+                                }
+                            }
+                        }
+                        MenuAction::SaveShared => {
+                            if let Some(offer) = shared_offer.take() {
+                                let loaded = library.refresh_from(read_stored_library());
+                                let outcome = save_board_to_library(
+                                    &mut library,
+                                    loaded,
+                                    offer.code.clone(),
+                                    i18n.t("menu.library.label.default_name"),
+                                    save_library,
+                                );
+                                if outcome != LibraryOutcome::Saved {
+                                    // Still on offer, so that it can be tried again.
+                                    shared_offer = Some(offer);
+                                    shared_waiting = true;
+                                }
+                                effects.push_library_toast(i18n, theme, &outcome);
+                            }
+                        }
+                        MenuAction::DismissShared => shared_offer = None,
                         MenuAction::StartDaily => {
                             start_daily(
                                 &mut session,
@@ -918,7 +977,12 @@ async fn main() {
                             &library,
                         ) {
                             PauseOutcome::ToTitle => {
-                                menu.open_home(arena_pointer);
+                                // Giving a shared level up leads back to its page.
+                                if session.source == PlaySource::Shared && shared_offer.is_some() {
+                                    menu.open_shared(arena_pointer);
+                                } else {
+                                    menu.open_home(arena_pointer);
+                                }
                                 pause_menu_open = false;
                                 screen = AppScreen::TitleMenu;
                             }
@@ -1282,7 +1346,11 @@ async fn main() {
             &level_pack.levels,
             &satisfaction_levels.levels,
             &library,
-            i18n.t("menu.home.button.editor"),
+            i18n.t(if session.source == PlaySource::Shared {
+                "menu.shared.level_name"
+            } else {
+                "menu.home.button.editor"
+            }),
         );
         if let Some(boss) = &world.boss {
             draw_boss(&BossView {

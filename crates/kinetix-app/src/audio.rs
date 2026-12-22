@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 
-use kinetix_core::level_code::LevelCodeError;
 #[cfg(target_arch = "wasm32")]
-use kinetix_core::level_code::LEVEL_CODE_MAX_LEN;
+use kinetix_app::shared_level::{MAX_FRAGMENT_LEN, MAX_IMPORT_LEN};
+use kinetix_core::level_code::LevelCodeError;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -45,6 +45,10 @@ extern "C" {
         close_ptr: *const u8,
         close_len: u32,
     ) -> u32;
+    fn kinetix_fragment_len() -> u32;
+    fn kinetix_fragment_read(buf_ptr: *mut u8, buf_cap: u32) -> i32;
+    fn kinetix_address_len() -> u32;
+    fn kinetix_address_read(buf_ptr: *mut u8, buf_cap: u32) -> i32;
     fn kinetix_request_import_level(
         msg_ptr: *const u8,
         msg_len: u32,
@@ -246,10 +250,53 @@ pub fn request_import_level_code(
     }
 }
 
+/// Takes the fragment of the page address, once per arrival; the page removes it from the
+/// address bar. An oversized one comes back as a string one byte over the limit, unread.
+#[cfg(target_arch = "wasm32")]
+pub fn take_fragment() -> Option<String> {
+    let len = unsafe { kinetix_fragment_len() } as usize;
+    if len == 0 {
+        return None;
+    }
+    let mut buf = vec![0u8; if len > MAX_FRAGMENT_LEN { 0 } else { len }];
+    let read = unsafe { kinetix_fragment_read(buf.as_mut_ptr(), buf.len() as u32) };
+    if len > MAX_FRAGMENT_LEN {
+        return Some("#".repeat(MAX_FRAGMENT_LEN + 1));
+    }
+    (read == len as i32).then(|| String::from_utf8_lossy(&buf).into_owned())
+}
+
+/// Native builds have no page address.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn take_fragment() -> Option<String> {
+    None
+}
+
+/// The address of the page without query and fragment, to build share links.
+#[cfg(target_arch = "wasm32")]
+pub fn page_address() -> Option<String> {
+    let len = unsafe { kinetix_address_len() } as usize;
+    if len == 0 || len > MAX_IMPORT_LEN {
+        return None;
+    }
+    let mut buf = vec![0u8; len];
+    let read = unsafe { kinetix_address_read(buf.as_mut_ptr(), buf.len() as u32) };
+    if read != len as i32 {
+        return None;
+    }
+    String::from_utf8(buf).ok()
+}
+
+/// Native builds share the level code itself.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn page_address() -> Option<String> {
+    None
+}
+
 /// Polls for the level code asked for: what the DOM modal submitted, or the clipboard.
 #[cfg(target_arch = "wasm32")]
 pub fn poll_imported_level_code() -> Option<Result<String, LevelCodeError>> {
-    let mut buf = vec![0u8; LEVEL_CODE_MAX_LEN];
+    let mut buf = vec![0u8; MAX_IMPORT_LEN];
     let len = unsafe { kinetix_poll_imported_level(buf.as_mut_ptr(), buf.len() as u32) };
     if len <= 0 {
         return None;
@@ -258,7 +305,7 @@ pub fn poll_imported_level_code() -> Option<Result<String, LevelCodeError>> {
     if len > buf.len() {
         return Some(Err(LevelCodeError::TooLong {
             len: buf.len() + 1,
-            max: LEVEL_CODE_MAX_LEN,
+            max: MAX_IMPORT_LEN,
         }));
     }
     buf.truncate(len);
