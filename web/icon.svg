@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Copyright 2026 Julien Bombled
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+-->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <radialGradient id="glow">
+      <stop offset="0.35" stop-color="#0ff0ff" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#0ff0ff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="512" height="512" fill="#08061a"/>
+  <rect x="62" y="96" width="116" height="52" rx="10" fill="#ff00aa"/>
+  <rect x="198" y="96" width="116" height="52" rx="10" fill="#0ff0ff"/>
+  <rect x="334" y="96" width="116" height="52" rx="10" fill="#ff00aa"/>
+  <circle cx="290" cy="272" r="78" fill="url(#glow)"/>
+  <circle cx="290" cy="272" r="34" fill="#ffffff"/>
+  <rect x="136" y="382" width="240" height="42" rx="21" fill="#0ff0ff"/>
+  <rect x="136" y="420" width="240" height="8" rx="4" fill="#ff00aa"/>
+</svg>

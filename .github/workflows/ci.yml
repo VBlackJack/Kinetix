@@ -54,7 +54,30 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -File scripts/Build-Web.ps1
 
+      - name: Smoke test the web bundle
+        run: node scripts/Test-WebSmoke.mjs
+
       - uses: actions/upload-artifact@v4
         with:
           name: kinetix-web
           path: dist/
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Check formatting
+        run: cargo fmt --all --check
+
+      - name: Clippy (workspace)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Tests
+        run: cargo test --workspace --locked
