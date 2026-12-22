@@ -65,8 +65,8 @@ const COMPACT_PAGE_W: f32 = 150.0;
 /// Share of the width of the left column of a landscape Home page.
 const LANDSCAPE_LEFT_SHARE: f32 = 0.5;
 /// The progress strip of a landscape Home sits low on the right, under the painted subject.
-const LANDSCAPE_STRIP_W: f32 = 440.0;
-const LANDSCAPE_STRIP_BUTTON_W: f32 = 170.0;
+const LANDSCAPE_STRIP_W: f32 = 460.0;
+const LANDSCAPE_STRIP_BUTTON_W: f32 = 150.0;
 const STRIP_BUTTON_W: f32 = 230.0;
 const STRIP_H: f32 = 124.0;
 /// Height the next trail line and its bar add to a progress strip.
@@ -703,7 +703,7 @@ fn progress_strip(
         SIZE_CONTROLS,
         Align::Left,
         Tone::Primary,
-        w,
+        area.w - 2.0 * PAD,
     ));
     if let Some(trail) = &model.progress.next_trail {
         let top = area.y + lines_h;
@@ -733,7 +733,8 @@ fn progress_strip(
         let h = space.tap.max(72.0);
         let rect = UiRect::new(
             area.x + area.w - PAD - button,
-            area.y + (lines_h - h) * 0.5,
+            // Beside the two medal lines, so that the lines below keep the whole width.
+            area.y + (line_h * 2.0 - h).max(0.0) * 0.5,
             button,
             h,
         );
