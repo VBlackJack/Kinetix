@@ -183,6 +183,10 @@ pub struct MenuModel {
     pub continue_target: Option<ContinueInfo>,
     /// `None` hides the daily board entry.
     pub daily: Option<DailyInfo>,
+    /// Already localised line of the daily page: board, streak and best time.
+    pub daily_summary: String,
+    /// True when there is a recent daily result to share.
+    pub daily_shareable: bool,
     pub progress: ProgressCard,
     /// Keyed by `SectorRow::index`.
     pub sector_extras: BTreeMap<usize, SectorExtra>,
@@ -220,6 +224,8 @@ impl MenuModel {
             touch: false,
             continue_target: None,
             daily: None,
+            daily_summary: String::new(),
+            daily_shareable: false,
             progress: ProgressCard::default(),
             sector_extras: BTreeMap::new(),
             world_extras: Vec::new(),
@@ -273,6 +279,8 @@ pub enum MenuAction {
     /// Start what the primary Home button names.
     Continue,
     StartDaily,
+    /// Share the latest daily result.
+    ShareDaily,
     SetSfxVolume(u8),
     SetMusicVolume(u8),
     ToggleReduceMotion,

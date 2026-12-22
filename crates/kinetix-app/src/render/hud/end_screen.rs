@@ -43,6 +43,8 @@ pub(crate) struct ResultCard {
     pub(crate) new_time_record: bool,
     /// This run set the best score.
     pub(crate) new_score_record: bool,
+    /// Daily boards cleared in a row, for a daily board that was won.
+    pub(crate) streak: Option<u32>,
 }
 
 /// Medals of the sector as the card shows them.
@@ -175,6 +177,9 @@ fn stats(ctx: &HudContext, card: &ResultCard) -> Vec<Stat> {
     }
     if let Some(lost) = card.lives_lost {
         push("status.result.lives_lost", lost.to_string(), false);
+    }
+    if let Some(streak) = card.streak {
+        push("status.result.streak", streak.to_string(), false);
     }
     list
 }

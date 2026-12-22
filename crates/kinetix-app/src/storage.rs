@@ -33,15 +33,17 @@ pub enum Doc {
     Daily,
     /// Chosen ball trail.
     Trail,
+    /// Renderer mode and volume levels.
+    Prefs,
 }
 
 /// Number of [`Doc`] variants.
 #[cfg(not(target_arch = "wasm32"))]
-const DOC_COUNT: usize = 3;
+const DOC_COUNT: usize = 4;
 
 impl Doc {
     /// Every document.
-    pub const ALL: [Doc; 3] = [Doc::Records, Doc::Daily, Doc::Trail];
+    pub const ALL: [Doc; 4] = [Doc::Records, Doc::Daily, Doc::Trail, Doc::Prefs];
 
     /// Browser storage key of the document.
     pub fn web_key(self) -> &'static str {
@@ -49,6 +51,7 @@ impl Doc {
             Self::Records => "kinetix_records",
             Self::Daily => "kinetix_daily",
             Self::Trail => "kinetix_trail",
+            Self::Prefs => "kinetix_prefs",
         }
     }
 
@@ -58,6 +61,7 @@ impl Doc {
             Self::Records => "records.json",
             Self::Daily => "daily.json",
             Self::Trail => "trail.json",
+            Self::Prefs => "prefs.json",
         }
     }
 }

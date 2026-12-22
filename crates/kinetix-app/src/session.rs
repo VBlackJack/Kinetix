@@ -19,6 +19,7 @@
 
 use crate::dev::{DevState, ProgressGuard};
 use crate::tuning::{HIGH_SCORE_SAVE_INTERVAL_SEC, LIBRARY_NAME_PLACEHOLDER};
+use kinetix_app::daily;
 use kinetix_app::library::{sanitize_name, Library, LibraryEntry, LibraryError, SaveError};
 use kinetix_app::menu::{MenuAction, PageId};
 use kinetix_app::persistence::{high_score_save_due, save_progress};
@@ -32,8 +33,8 @@ use kinetix_core::physics::{GameWorld, SessionStatus};
 pub(crate) struct Session {
     /// Where the board being played comes from.
     pub(crate) source: PlaySource,
-    /// Share code of the board a test play started from the editor with: restarting an editor
-    /// test imports it again instead of loading a campaign sector.
+    /// Share code of the custom board in play (an editor test or a shared level): restarting it
+    /// imports the code again instead of loading a campaign sector.
     pub(crate) editor_snapshot: Option<String>,
 }
 
@@ -109,6 +110,30 @@ pub(crate) fn start_run_from_title(
     dev.level_loaded_normally();
 }
 
+/// The campaign sector of a run that can be taken up again: one that was started, is still the
+/// board in play and is either going on (playing or paused) or won with another sector to follow.
+pub(crate) fn live_campaign_sector(
+    run_started: bool,
+    source: PlaySource,
+    world: &GameWorld,
+    campaign_len: usize,
+) -> Option<usize> {
+    let going_on = match world.status {
+        SessionStatus::Playing | SessionStatus::Paused => true,
+        SessionStatus::Victory => victory_continues(source, world, campaign_len, 0),
+        SessionStatus::GameOver => false,
+    };
+    (run_started && source == PlaySource::Campaign && world.is_campaign_board() && going_on)
+        .then_some(world.current_level_idx)
+}
+
+/// Takes a live run up again from the title: a paused one plays, anything else is left as it is.
+pub(crate) fn resume_live_run(world: &mut GameWorld) {
+    if world.status == SessionStatus::Paused {
+        world.status = SessionStatus::Playing;
+    }
+}
+
 /// Restarts the current sector (R key or game-over restart). It never clears a taint.
 pub(crate) fn restart_level(
     world: &mut GameWorld,
@@ -131,8 +156,35 @@ pub(crate) fn levels_for<'a>(
 ) -> &'a [LevelDef] {
     match source {
         PlaySource::Satisfaction => satisfaction,
-        PlaySource::Campaign | PlaySource::Library(_) | PlaySource::EditorTest => campaign,
+        PlaySource::Campaign
+        | PlaySource::Library(_)
+        | PlaySource::EditorTest
+        | PlaySource::Daily { .. }
+        | PlaySource::Shared => campaign,
     }
+}
+
+/// Starts, or starts again, the daily board of `day`: the power-ups are reseeded from the day
+/// before the board loads, so that everybody meets the same ones on every attempt.
+pub(crate) fn start_daily(
+    session: &mut Session,
+    world: &mut GameWorld,
+    dev: &mut DevState,
+    campaign: &[LevelDef],
+    day: u32,
+) {
+    let source = PlaySource::Daily { day };
+    session.source = source;
+    world.reseed(daily::seed_for_day(day));
+    world.lives = world.config.gameplay.initial_lives;
+    world.score = 0;
+    world.combo = 0;
+    world.load_pack_level(
+        daily::sector_for_day(day, campaign),
+        campaign,
+        source.pack_rules(),
+    );
+    dev.level_loaded_normally();
 }
 
 /// Starts satisfaction level `idx` as a fresh run. It does not touch the developer taint (only a
@@ -163,6 +215,21 @@ pub(crate) fn start_library_level(
 ) -> Result<(), LevelCodeError> {
     world.import_level_code(&entry.code)?;
     session.source = PlaySource::Library(entry.id);
+    world.lives = world.config.gameplay.initial_lives;
+    world.score = 0;
+    Ok(())
+}
+
+/// Starts a level received through a share link as a fresh run on a custom board. On a code
+/// that no longer imports, the world and the session are left untouched.
+pub(crate) fn start_shared_level(
+    session: &mut Session,
+    world: &mut GameWorld,
+    code: &str,
+) -> Result<(), LevelCodeError> {
+    world.import_level_code(code)?;
+    session.source = PlaySource::Shared;
+    session.editor_snapshot = Some(code.to_owned());
     world.lives = world.config.gameplay.initial_lives;
     world.score = 0;
     Ok(())
@@ -202,6 +269,23 @@ pub(crate) fn restart_current(
                 return RestartOutcome::ToEditor;
             };
             reload_custom_board(world, code);
+        }
+        PlaySource::Shared => {
+            let Some(code) = &session.editor_snapshot else {
+                return RestartOutcome::ToTitle(PageId::Home);
+            };
+            reload_custom_board(world, code);
+        }
+        PlaySource::Daily { day } => {
+            world.reseed(daily::seed_for_day(day));
+            world.lives = world.config.gameplay.initial_lives;
+            world.score = 0;
+            world.combo = 0;
+            world.load_pack_level(
+                daily::sector_for_day(day, campaign),
+                campaign,
+                session.source.pack_rules(),
+            );
         }
         PlaySource::Campaign | PlaySource::Satisfaction => restart_level(
             world,
@@ -279,6 +363,8 @@ pub(crate) fn victory_outcome(
         PlaySource::Satisfaction if has_next(satisfaction_len) => VictoryOutcome::NextLevel,
         PlaySource::Satisfaction => VictoryOutcome::ToTitle(PageId::Satisfaction),
         PlaySource::Library(_) => VictoryOutcome::ToTitle(PageId::Library),
+        PlaySource::Daily { .. } => VictoryOutcome::ToTitle(PageId::Daily),
+        PlaySource::Shared => VictoryOutcome::ToTitle(PageId::Shared),
     }
 }
 
@@ -304,13 +390,13 @@ pub(crate) fn level_label<'a>(
     editor_label: &'a str,
 ) -> (usize, &'a str) {
     match source {
-        PlaySource::EditorTest => (1, editor_label),
+        PlaySource::EditorTest | PlaySource::Shared => (1, editor_label),
         PlaySource::Library(id) => library
             .entries
             .iter()
             .position(|entry| entry.id == id)
             .map_or((1, ""), |pos| (pos + 1, library.entries[pos].name.as_str())),
-        PlaySource::Satisfaction | PlaySource::Campaign => {
+        PlaySource::Satisfaction | PlaySource::Campaign | PlaySource::Daily { .. } => {
             let levels = levels_for(source, campaign, satisfaction);
             (
                 current_idx + 1,
@@ -1799,5 +1885,126 @@ mod tests {
         assert_eq!(outcome.toast_key(), Some("storage.toast.save_failed"));
         assert!(library.entries.is_empty());
         assert_eq!(library.next_id, Library::default().next_id);
+    }
+
+    #[test]
+    fn only_a_started_campaign_run_that_goes_on_can_be_taken_up_again() {
+        let config: kinetix_core::config::GameConfig =
+            serde_json::from_str(include_str!("../../../assets/config/game_config.json"))
+                .expect("config");
+        let pack: kinetix_core::config::LevelPack =
+            serde_json::from_str(include_str!("../../../assets/config/levels.json"))
+                .expect("levels");
+        let len = pack.levels.len();
+        let mut world = GameWorld::new(config, &pack.levels);
+        world.load_pack_level(3, &pack.levels, PlaySource::Campaign.pack_rules());
+        let live = |started, world: &GameWorld| {
+            live_campaign_sector(started, PlaySource::Campaign, world, len)
+        };
+        assert_eq!(live(false, &world), None, "nothing was started yet");
+        assert_eq!(live(true, &world), Some(3));
+        world.status = SessionStatus::Paused;
+        assert_eq!(live(true, &world), Some(3));
+        assert_eq!(
+            live_campaign_sector(true, PlaySource::Satisfaction, &world, len),
+            None
+        );
+        world.score = 1234;
+        world.lives = 2;
+        resume_live_run(&mut world);
+        assert_eq!(world.status, SessionStatus::Playing);
+        assert_eq!((world.score, world.lives), (1234, 2), "resumed as it is");
+        world.status = SessionStatus::Victory;
+        assert_eq!(live(true, &world), Some(3));
+        world.status = SessionStatus::GameOver;
+        assert_eq!(live(true, &world), None);
+        world.load_pack_level(len - 1, &pack.levels, PlaySource::Campaign.pack_rules());
+        world.status = SessionStatus::Victory;
+        assert_eq!(live(true, &world), None, "the campaign is over");
+    }
+
+    #[test]
+    fn a_daily_board_meets_the_same_capsules_on_every_start_and_restart() {
+        let config: kinetix_core::config::GameConfig =
+            serde_json::from_str(include_str!("../../../assets/config/game_config.json"))
+                .expect("config");
+        let pack: kinetix_core::config::LevelPack =
+            serde_json::from_str(include_str!("../../../assets/config/levels.json"))
+                .expect("levels");
+        let day = 20_444;
+        // Everything that happens when the board just started is played without touching it.
+        let drops = |world: &mut GameWorld| {
+            let mut events = Vec::new();
+            world.launch_or_fire(&mut events);
+            for _ in 0..2_000 {
+                world.update(1.0 / 60.0, &mut events);
+            }
+            format!("{events:?}")
+        };
+        let mut world = GameWorld::new(config.clone(), &pack.levels);
+        let mut session = Session::campaign();
+        let mut dev = DevState::default();
+        world.reseed(1);
+        start_daily(&mut session, &mut world, &mut dev, &pack.levels, day);
+        assert_eq!(session.source, PlaySource::Daily { day });
+        assert_eq!(
+            world.current_level_idx,
+            daily::sector_for_day(day, &pack.levels)
+        );
+        assert!(!world.is_campaign_board() && world.sudden_death_enabled());
+        let first = drops(&mut world);
+
+        let mut other = GameWorld::new(config, &pack.levels);
+        other.reseed(99);
+        start_daily(&mut session, &mut other, &mut dev, &pack.levels, day);
+        assert_eq!(drops(&mut other), first, "another player, the same day");
+
+        world.score = 500;
+        world.reseed(7);
+        let outcome = restart_current(
+            &session,
+            &mut world,
+            &mut dev,
+            &pack.levels,
+            &[],
+            &Library::default(),
+        );
+        assert_eq!(outcome, RestartOutcome::Restarted);
+        assert_eq!(world.score, 0);
+        assert_eq!(drops(&mut world), first, "a restart replays the same board");
+        assert_eq!(world.max_unlocked_level, 0);
+    }
+
+    #[test]
+    fn a_shared_level_restarts_from_its_code_and_never_saves_progress() {
+        let config: kinetix_core::config::GameConfig =
+            serde_json::from_str(include_str!("../../../assets/config/game_config.json"))
+                .expect("config");
+        let pack: kinetix_core::config::LevelPack =
+            serde_json::from_str(include_str!("../../../assets/config/levels.json"))
+                .expect("levels");
+        let mut world = GameWorld::new(config, &pack.levels);
+        let mut session = Session::campaign();
+        let mut dev = DevState::default();
+        world.score = 900;
+        start_shared_level(&mut session, &mut world, "KTX1:111").expect("valid code");
+        assert_eq!(session.source, PlaySource::Shared);
+        assert_eq!((world.score, world.bricks.len()), (0, 3));
+        assert!(!world.is_campaign_board());
+        world.bricks.clear();
+        let outcome = restart_current(
+            &session,
+            &mut world,
+            &mut dev,
+            &pack.levels,
+            &[],
+            &Library::default(),
+        );
+        assert_eq!(outcome, RestartOutcome::Restarted);
+        assert_eq!(world.bricks.len(), 3);
+        assert_eq!(
+            victory_outcome(session.source, &world, pack.levels.len(), 0),
+            VictoryOutcome::ToTitle(PageId::Shared)
+        );
     }
 }

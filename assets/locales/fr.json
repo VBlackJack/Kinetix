@@ -136,6 +136,8 @@
     },
     "shared": {
       "title": "QUELQU'UN VOUS A PARTAGÉ UN NIVEAU",
+      "bricks": "{count} BRIQUES",
+      "level_name": "NIVEAU PARTAGÉ",
       "button": {
         "play": "JOUER",
         "save": "ENREGISTRER DANS MES NIVEAUX",
@@ -215,7 +217,9 @@
     "exported": "CODE DU NIVEAU EXPORTÉ !",
     "imported": "NIVEAU PERSONNALISÉ IMPORTÉ !",
     "share_prompt": "Code du niveau (à copier pour le partager) :",
-    "paste_prompt": "Collez un code de niveau (KTX1:...) :",
+    "paste_prompt": "Collez un code ou un lien de niveau :",
+    "share_link_prompt": "Lien du niveau (à copier pour le partager) :",
+    "exported_link": "LIEN DU NIVEAU COPIÉ !",
     "export_failed": "IMPOSSIBLE DE COPIER LE CODE DU NIVEAU",
     "import_invalid": "CODE DE NIVEAU INVALIDE",
     "import_too_long": "CODE DE NIVEAU TROP LONG",
@@ -247,6 +251,7 @@
       "time": "TEMPS",
       "best_time": "RECORD",
       "points": "POINTS",
+      "streak": "SÉRIE",
       "lives_lost": "VIES PERDUES",
       "new_record": "NOUVEAU RECORD !",
       "medal_new": "NOUVELLE !",
@@ -330,6 +335,7 @@
   },
   "daily": {
     "title": "DÉFI DU JOUR",
+    "share_prompt": "Votre résultat (à copier pour le partager) :",
     "play": "JOUER LE DÉFI",
     "done": "DÉFI RÉUSSI",
     "streak": "SÉRIE : {count}",
@@ -375,7 +381,12 @@
     "nova": "NOVA",
     "prism": "PRISME"
   },
+  "announce": {
+    "achievement": "SUCCÈS : {name}",
+    "trail": "NOUVELLE TRAÎNÉE : {name}"
+  },
   "share": {
+    "copy_button": "COPIER",
     "button": "PARTAGER",
     "copied": "COPIÉ DANS LE PRESSE-PAPIERS",
     "link_button": "COPIER LE LIEN",

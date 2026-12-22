@@ -74,7 +74,6 @@ pub(crate) fn worlds() -> &'static Worlds {
 
 /// Theme index to draw `world` with: the renderer the player forced, else the renderer of the
 /// world, else the first theme.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn theme_for(world: usize, forced: Option<usize>) -> usize {
     static THEME_IDS: OnceLock<Vec<String>> = OnceLock::new();
     let ids = THEME_IDS.get_or_init(|| {

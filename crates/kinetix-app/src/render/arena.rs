@@ -16,6 +16,7 @@
 
 //! The playfield: arena frame, hazards, bricks, paddle, balls and capsules.
 
+use super::trail::{draw_trail, TrailLook};
 use super::{rgba, txt};
 use crate::tuning::*;
 use crate::vfx::{
@@ -487,7 +488,12 @@ pub(crate) fn draw_paddle_and_lasers(world: &GameWorld, theme: &ThemeDef, time: 
     }
 }
 
-pub(crate) fn draw_balls(world: &GameWorld, theme: &ThemeDef, chromatic_pulse: f32) {
+pub(crate) fn draw_balls(
+    world: &GameWorld,
+    theme: &ThemeDef,
+    chromatic_pulse: f32,
+    trail: &TrailLook,
+) {
     for ball in &world.balls {
         let glow_col = if ball.fireball {
             rgba(theme.fireball_glow)
@@ -495,7 +501,12 @@ pub(crate) fn draw_balls(world: &GameWorld, theme: &ThemeDef, chromatic_pulse: f
             rgba(theme.ball_glow)
         };
 
-        draw_ribbon_trail(&ball.trail, ball.radius, glow_col);
+        // A burning ball keeps the trail of the theme, so that it stays recognisable.
+        if ball.fireball {
+            draw_ribbon_trail(&ball.trail, ball.radius, glow_col);
+        } else {
+            draw_trail(&ball.trail, ball.radius, glow_col, trail);
+        }
 
         if chromatic_pulse > 0.05 {
             let shift = chromatic_pulse * 6.0;

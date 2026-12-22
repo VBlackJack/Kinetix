@@ -19,6 +19,7 @@
 use crate::audio::{set_document_lang, SoundBank};
 use crate::effects::Effects;
 use crate::input::NativeGrabState;
+use crate::profile::Profile;
 use crate::render::MALUS_COLOR;
 use crate::session::{resume_play_from_title, SaveTracker, Session};
 use crate::tuning::LEVEL_CHEAT_ENABLED;
@@ -38,6 +39,7 @@ pub(crate) struct Hotkeys<'a> {
     pub(crate) levels: &'a [LevelDef],
     pub(crate) theme_idx: &'a mut usize,
     pub(crate) theme_count: usize,
+    pub(crate) profile: &'a mut Profile,
     pub(crate) lang: &'a mut Language,
     /// Catalog of the language in use when the frame began.
     pub(crate) i18n: &'a I18nCatalog,
@@ -61,6 +63,7 @@ pub(crate) fn handle_global_hotkeys(keys: Hotkeys) {
         levels,
         theme_idx,
         theme_count,
+        profile,
         lang,
         i18n,
         menu,
@@ -75,7 +78,8 @@ pub(crate) fn handle_global_hotkeys(keys: Hotkeys) {
     } = keys;
 
     if is_key_pressed(KeyCode::F1) {
-        *theme_idx = (*theme_idx + 1) % theme_count;
+        profile.cycle_renderer(theme_idx, theme_count);
+        profile.save_prefs(sfx);
         save_tracker.persist(world, *theme_idx, *lang == Language::Fr, now_sec);
     }
     if is_key_pressed(KeyCode::F2) {

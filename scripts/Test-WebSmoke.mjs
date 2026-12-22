@@ -427,6 +427,33 @@ const PAGE_CONTRACTS = `(async () => {
   delete document.hidden;
 
   for (const kind of [9, 10, 11]) env.kinetix_synth_sfx(kind, 0);
+
+  env.kinetix_set_volumes(50, 200);
+  check(sfxLevel === 0.5 && musicLevel === 1, "the volumes are not applied as percentages");
+  env.kinetix_set_volumes(100, 100);
+
+  // All synchronous: the running game consumes a pending fragment on its next frame.
+  const fragment = "#level=abc";
+  history.replaceState(history.state, "", fragment);
+  captureFragment();
+  check(env.kinetix_fragment_len() === fragment.length, "the fragment is not offered to the game");
+  check(env.kinetix_fragment_read(0, 0) === -1, "a fragment larger than the buffer is not refused");
+  check(env.kinetix_fragment_len() === 0, "the fragment is offered twice");
+  check(window.location.hash === "", "a fragment that was read stays in the address bar");
+
+  const address = window.location.href.split("#")[0].split("?")[0];
+  check(env.kinetix_address_len() === new TextEncoder().encode(address).length, "wrong page address length");
+  check(env.kinetix_address_read(0, 0) === -1, "an address larger than the buffer is not refused");
+
+  openModal("share", "message", "first\\nsecond", "", "copy", "close");
+  check(input.value === "first | second", "a shared text does not fit the one line field");
+  check(modalShareText === "first\\nsecond", "a shared text loses its line breaks");
+  closeModal();
+  Object.defineProperty(navigator, "share", { configurable: true, value: undefined });
+  check(env.kinetix_share_text(0, 0, 0, 0, 0, 0, 0, 0) === 2, "share without a share sheet does not copy");
+  check(document.getElementById("kinetix-modal-input").readOnly, "the shared text dialog did not open");
+  closeModal();
+  delete navigator.share;
   return { broken, notes };
 })()`;
 

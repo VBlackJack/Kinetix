@@ -302,9 +302,6 @@ pub const BOSS_SPRITE_CORE_Y: f32 = 0.47;
 pub const BOSS_SPRITE_GUN_Y: f32 = 0.86;
 pub const BOSS_GLOW_CORE_RADIUS: f32 = 30.0;
 pub const BOSS_GLOW_GUN_RADIUS: f32 = 16.0;
-/// Smallest size a boss name may take; only the check of the level pack names reads it.
-#[cfg(test)]
-pub const BOSS_NAME_SIZE_MIN: u16 = 16;
 pub const BOSS_BAR_H: f32 = 10.0;
 /// Room the health bar keeps from the arena frame, border and quarter marks included.
 pub const BOSS_BAR_WALL_MARGIN: f32 = 8.0;
@@ -336,6 +333,35 @@ pub const HAZARD_RIM_COLOR: Color = Color::new(0.0, 0.0, 0.0, 0.6);
 /// Every UI font size used by `txt` and `measure_text` (badge shrink sizes are added separately,
 /// and the menu title size, `SIZE_HOME_TITLE`, is only warmed for the title string).
 pub const UI_FONT_SIZES: [u16; 14] = [14, 16, 17, 21, 22, 23, 24, 26, 28, 29, 30, 32, 34, 48];
+
+// ---- Cosmetic ball trails ----
+pub const TRAIL_ALPHA: f32 = 0.9;
+/// Widths and sizes below are shares of the ball radius.
+pub const TRAIL_WIDTH: f32 = 1.4;
+pub const TRAIL_COMET_CORE: f32 = 0.35;
+pub const TRAIL_SPARK_SIZE: f32 = 0.7;
+pub const TRAIL_SPARK_SPREAD: f32 = 1.8;
+pub const TRAIL_COMET_WIDTH: f32 = 1.9;
+pub const TRAIL_SPARKS_PER_POINT: usize = 3;
+pub const TRAIL_SPARK_SPEED: f32 = 30.0;
+pub const TRAIL_PRISM_SPEED: f32 = 12.0;
+pub const TRAIL_JITTER_STEP: f32 = 12.9898;
+pub const TRAIL_JITTER_SCALE: f32 = 43758.547;
+
+// ---- Announcements of unlocks ----
+pub const ANNOUNCE_MAX_SHOWN: usize = 2;
+pub const ANNOUNCE_LIFE_SEC: f32 = 3.5;
+pub const ANNOUNCE_FADE_SEC: f32 = 0.5;
+pub const ANNOUNCE_TOP_SHARE: f32 = 0.015;
+pub const ANNOUNCE_FONT_SIZE: u16 = 22;
+pub const ANNOUNCE_SMALL_FONT_SIZE: u16 = 16;
+/// Narrower screens use the small size.
+pub const ANNOUNCE_SMALL_BELOW_W: f32 = 700.0;
+pub const ANNOUNCE_PAD_X: f32 = 14.0;
+pub const ANNOUNCE_GAP: f32 = 6.0;
+
+/// Between the board, the streak and the best time on the daily page.
+pub const DAILY_SUMMARY_SEPARATOR: &str = "  |  ";
 
 // ---- Pointer lock resume gestures (must match RESUME_* in web/index.html) ----
 pub const RESUME_CLICK: u32 = 1;

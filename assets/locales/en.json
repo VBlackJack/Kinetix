@@ -19,7 +19,7 @@
         "continue": "CONTINUE"
       },
       "daily": {
-        "done": "DONE TODAY - STREAK {count}",
+        "done": "DONE - STREAK {count}",
         "streak": "STREAK {count}"
       },
       "continue_line": "Sector {number} - {name}",
@@ -136,6 +136,8 @@
     },
     "shared": {
       "title": "SOMEONE SHARED A LEVEL WITH YOU",
+      "bricks": "{count} BRICKS",
+      "level_name": "SHARED LEVEL",
       "button": {
         "play": "PLAY",
         "save": "SAVE TO MY LEVELS",
@@ -215,7 +217,9 @@
     "exported": "LEVEL CODE COPIED TO CLIPBOARD / PROMPT!",
     "imported": "CUSTOM LEVEL LOADED FROM CODE!",
     "share_prompt": "Level code (copy to share):",
-    "paste_prompt": "Paste a level code (KTX1:...):",
+    "paste_prompt": "Paste a level code or a level link:",
+    "share_link_prompt": "Level link (copy to share):",
+    "exported_link": "LEVEL LINK COPIED",
     "export_failed": "COULD NOT COPY THE LEVEL CODE",
     "import_invalid": "INVALID LEVEL CODE",
     "import_too_long": "LEVEL CODE TOO LONG",
@@ -247,6 +251,7 @@
       "time": "TIME",
       "best_time": "BEST TIME",
       "points": "POINTS",
+      "streak": "STREAK",
       "lives_lost": "LIVES LOST",
       "new_record": "NEW RECORD!",
       "medal_new": "NEW!",
@@ -330,6 +335,7 @@
   },
   "daily": {
     "title": "DAILY BOARD",
+    "share_prompt": "Your result (copy to share):",
     "play": "PLAY TODAY'S BOARD",
     "done": "DAILY BOARD CLEARED",
     "streak": "STREAK: {count}",
@@ -375,7 +381,12 @@
     "nova": "NOVA",
     "prism": "PRISM"
   },
+  "announce": {
+    "achievement": "ACHIEVEMENT: {name}",
+    "trail": "NEW TRAIL: {name}"
+  },
   "share": {
+    "copy_button": "COPY",
     "button": "SHARE",
     "copied": "COPIED TO CLIPBOARD",
     "link_button": "COPY LINK",

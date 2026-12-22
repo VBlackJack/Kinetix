@@ -260,7 +260,7 @@ pub(super) fn draw_hints(ctx: &HudContext) {
         );
         hint(
             ctx,
-            &build_sub_bar(ctx.i18n, ctx.theme, ctx.lang),
+            &sub_bar(ctx),
             HUD_HOTKEYS_Y,
             HUD_SUB_TEXT_SIZE,
             rgba(ctx.theme.text_accent),
@@ -304,4 +304,14 @@ pub(super) fn draw_editor_help(ctx: &HudContext) {
         HUD_FOOTER_SIZE,
         pri,
     );
+}
+
+/// The second HUD line, naming the renderer setting.
+fn sub_bar(ctx: &HudContext) -> String {
+    let line = build_sub_bar(ctx.i18n, ctx.theme, ctx.lang);
+    if !ctx.renderer_auto {
+        return line;
+    }
+    let auto = ctx.i18n.t("menu.options.value.auto");
+    line.replacen(ctx.i18n.t(&ctx.theme.name_key), auto, 1)
 }

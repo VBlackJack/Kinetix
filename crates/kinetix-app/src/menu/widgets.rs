@@ -109,6 +109,8 @@ pub enum PageId {
     Achievements,
     /// A level received from someone else.
     Shared,
+    /// Today's board: its results, replay and sharing.
+    Daily,
 }
 
 /// Axis-aligned rectangle in arena coordinates.

@@ -18,7 +18,7 @@
 
 use super::model::{LibraryId, MenuAction, MenuInput, MenuModel};
 use super::widgets::{
-    page_layout, Activation, Label, PageId, PageLayout, PageStep, Role, CONFIRM_DELETE_KEY,
+    page_layout, Activation, Label, PageId, PageLayout, PageStep, Role, Widget, CONFIRM_DELETE_KEY,
     SECTORS_PER_PAGE,
 };
 
@@ -90,6 +90,18 @@ impl Menu {
         self.last_pointer = pointer;
     }
 
+    /// Shows today's board over Home, focused on Play; Back returns to Home.
+    pub fn open_daily(&mut self, pointer: Option<(f32, f32)>) {
+        *self = Self::new();
+        self.stack.push(Frame {
+            page: PageId::Home,
+            focus: 0,
+            list_page: 0,
+        });
+        self.page = PageId::Daily;
+        self.last_pointer = pointer;
+    }
+
     /// Shows the offer of a received level over Home, focused on Play. Back and Escape decline.
     pub fn open_shared(&mut self, pointer: Option<(f32, f32)>) {
         *self = Self::new();
@@ -109,6 +121,8 @@ impl Menu {
         match page {
             PageId::Home => self.open_home(pointer),
             PageId::Pause => self.open_pause(pointer),
+            PageId::Daily => self.open_daily(pointer),
+            PageId::Shared => self.open_shared(pointer),
             _ => {
                 self.open_home(pointer);
                 let Some(focus) = self
@@ -178,7 +192,7 @@ impl Menu {
         layout
             .widgets
             .get(self.focus)
-            .is_some_and(|w| w.enabled && w.starts_play)
+            .is_some_and(|w| w.enabled && self.widget_starts_play(w, model))
     }
 
     /// True when the widget under `pointer` starts play when activated.
@@ -187,7 +201,19 @@ impl Menu {
         layout
             .hit(pointer.0, pointer.1)
             .and_then(|i| layout.widgets.get(i))
-            .is_some_and(|w| w.enabled && w.starts_play)
+            .is_some_and(|w| w.enabled && self.widget_starts_play(w, model))
+    }
+
+    /// Once today's board is cleared, its Home entry opens the daily page (results, replay and
+    /// sharing) instead of starting play.
+    fn opens_daily_page(&self, activation: Activation, model: &MenuModel) -> bool {
+        self.page == PageId::Home
+            && activation == Activation::Emit(MenuAction::StartDaily)
+            && model.daily.as_ref().is_some_and(|daily| daily.done_today)
+    }
+
+    fn widget_starts_play(&self, widget: &Widget, model: &MenuModel) -> bool {
+        widget.starts_play && !self.opens_daily_page(widget.activation, model)
     }
 
     /// Advances the menu by one frame and returns the action the app must perform.
@@ -237,7 +263,7 @@ impl Menu {
             self.pressed_on = hit.map(|i| (self.page, self.list_page, i));
             // A widget that starts play acts on the press: the web pointer lock requested by
             // the press gesture only lives a few hundred milliseconds, far less than a click.
-            if let Some(i) = hit.filter(|&i| layout.widgets[i].starts_play) {
+            if let Some(i) = hit.filter(|&i| self.widget_starts_play(&layout.widgets[i], model)) {
                 self.pressed_on = None;
                 self.focus = i;
                 return self.activate(&layout, i, model);
@@ -301,6 +327,7 @@ impl Menu {
         match activation {
             Activation::Navigate(page) => self.navigate(page, model),
             Activation::Back => self.go_back(),
+            _ if self.opens_daily_page(activation, model) => self.navigate(PageId::Daily, model),
             Activation::Page(step) => {
                 self.turn_page(model, role, step);
                 MenuAction::None
@@ -1609,5 +1636,44 @@ mod tests {
         menu.update(&up(), &m);
         assert_eq!(focused_role(&menu, &m), Role::Extra);
         assert_eq!(menu.list_page(), 0);
+    }
+
+    #[test]
+    fn a_cleared_daily_board_opens_its_page_from_home_instead_of_starting() {
+        use super::super::model::DailyInfo;
+        let mut model = MenuModel::empty();
+        let daily = |done_today| {
+            Some(DailyInfo {
+                name: "X".to_owned(),
+                done_today,
+                streak: 1,
+            })
+        };
+        let entry = |model: &MenuModel| {
+            page_layout(PageId::Home, model, 0)
+                .widgets
+                .iter()
+                .position(|w| w.activation == Activation::Emit(MenuAction::StartDaily))
+                .expect("daily entry")
+        };
+        let enter = MenuInput {
+            enter: true,
+            ..MenuInput::default()
+        };
+        for done in [false, true] {
+            model.daily = daily(done);
+            let mut menu = Menu::new();
+            menu.focus = entry(&model);
+            assert_eq!(menu.focused_starts_play(&model), !done);
+            let action = menu.update(&enter, &model);
+            if done {
+                assert_eq!(action, MenuAction::None);
+                assert_eq!(menu.page(), PageId::Daily);
+                // Its first button plays the board again.
+                assert_eq!(menu.update(&enter, &model), MenuAction::StartDaily);
+            } else {
+                assert_eq!(action, MenuAction::StartDaily);
+            }
+        }
     }
 }
