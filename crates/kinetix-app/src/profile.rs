@@ -23,14 +23,15 @@ use crate::effects::Effects;
 use crate::persist_audio_settings;
 use crate::render::hud::{CardMedals, ResultCard};
 use crate::render::{fit_ui_size, rgba, text_width, txt_centered, MALUS_COLOR};
-use crate::session::Session;
+use crate::session::{SaveTracker, Session};
 use crate::tuning::*;
 use crate::vfx::draw_rounded_rect;
 use kinetix_app::achievements::{self, Achievement};
 use kinetix_app::announce::Announcements;
-use kinetix_app::daily::DailyState;
+use kinetix_app::daily::{self, DailyState};
 use kinetix_app::prefs::{next_renderer, volume_or_max, Prefs};
 use kinetix_app::records::Records;
+use kinetix_app::run_record::Cached;
 use kinetix_app::run_record::{ledger, report_board, BoardEnd, BoardReport, BoardTracker, Ledger};
 use kinetix_app::storage::SaveError;
 use kinetix_app::trails::{TrailCatalog, TrailDef, TrailSelection};
@@ -54,6 +55,10 @@ pub(crate) struct Profile {
     card: ResultCard,
     /// Something the menu shows from the profile changed.
     menu_changed: bool,
+    /// Counts the changes of the records and daily results.
+    revision: u64,
+    /// Scans of the whole campaign, shown every frame.
+    scans: Cached<(u64, usize), (u32, Vec<Achievement>)>,
     /// A save failed and the player has not been told yet.
     save_failed: bool,
     /// The warning is shown once per session.
@@ -87,6 +92,8 @@ impl Profile {
             save_failed = prefs.save().is_err();
         }
         sfx.apply_volumes();
+        let mut daily = DailyState::load().unwrap_or_default();
+        daily.reconcile(daily::day_number(miniquad::date::now() as u64));
         Self {
             trails: TrailCatalog::builtin(),
             trail: TrailSelection::load().unwrap_or_default(),
@@ -94,10 +101,12 @@ impl Profile {
             auto_renderer,
             announcements: Announcements::default(),
             records: Records::load().unwrap_or_default(),
-            daily: DailyState::load().unwrap_or_default(),
+            daily,
             tracker: BoardTracker::default(),
             card: ResultCard::default(),
             menu_changed: false,
+            revision: 0,
+            scans: Cached::default(),
             save_failed,
             warned: false,
         }
@@ -117,6 +126,21 @@ impl Profile {
         }
     }
 
+    /// Saves what the older settings and the newer document keep of the player's choices. The
+    /// renderer is split between the two (forced theme, Auto flag): they are written together.
+    pub(crate) fn save_choices(
+        &mut self,
+        tracker: &mut SaveTracker,
+        sfx: &SoundBank,
+        world: &GameWorld,
+        theme_idx: usize,
+        lang_fr: bool,
+        now_sec: f64,
+    ) {
+        tracker.persist(world, theme_idx, lang_fr, now_sec);
+        self.save_prefs(sfx);
+    }
+
     /// Moves to the next renderer choice: Auto, then every theme.
     pub(crate) fn cycle_renderer(&mut self, forced: &mut usize, theme_count: usize) {
         (self.auto_renderer, *forced) = next_renderer(self.auto_renderer, *forced, theme_count);
@@ -126,6 +150,21 @@ impl Profile {
     /// Medals won over the whole campaign.
     pub(crate) fn medal_total(&self, sectors: usize, unlocked: usize) -> u32 {
         self.records.totals(0..sectors, unlocked).won
+    }
+
+    /// Medals won and achievements, scanned again only after a result or an unlock.
+    pub(crate) fn scans(
+        &mut self,
+        unlocked: usize,
+        levels: &[LevelDef],
+    ) -> &(u32, Vec<Achievement>) {
+        let (records, daily) = (&self.records, &self.daily);
+        self.scans.get((self.revision, unlocked), || {
+            (
+                records.totals(0..levels.len(), unlocked).won,
+                achievements::status(records, unlocked, levels, daily),
+            )
+        })
     }
 
     /// The trail to draw with `total` medals.
@@ -258,6 +297,7 @@ impl Profile {
         let sectors = levels.len();
         let medals_before = self.medal_total(sectors, unlocked);
         let achieved_before = self.achievements(unlocked, levels);
+        self.revision += 1;
         let report = report_board(
             end,
             ledger,
@@ -320,5 +360,26 @@ fn card_from(report: &BoardReport) -> ResultCard {
         new_time_record: report.new_time_record,
         new_score_record: report.new_score_record,
         streak: report.streak,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_save_of_the_choices_also_saves_the_renderer_mode() {
+        for (name, source) in [
+            ("main.rs", include_str!("main.rs")),
+            ("hotkeys.rs", include_str!("hotkeys.rs")),
+        ] {
+            assert!(
+                !source.contains(".persist("),
+                "{name} bypasses save_choices"
+            );
+            // A new choice is saved at once: a closed tab runs no more code.
+            for (at, _) in source.match_indices(".cycle_renderer(") {
+                let after: String = source[at..].chars().take(400).collect();
+                assert!(after.contains("save_choices("), "{name}: choice not saved");
+            }
+        }
     }
 }

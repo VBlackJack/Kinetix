@@ -19,6 +19,7 @@
         "continue": "CONTINUER"
       },
       "daily": {
+        "play_today": "À JOUER",
         "done": "RÉUSSI - SÉRIE {count}",
         "streak": "SÉRIE {count}"
       },
@@ -135,6 +136,7 @@
       }
     },
     "shared": {
+      "paused": "Votre partie est en pause. Jouer ce niveau y mettra fin.",
       "title": "QUELQU'UN VOUS A PARTAGÉ UN NIVEAU",
       "bricks": "{count} BRIQUES",
       "level_name": "NIVEAU PARTAGÉ",
@@ -232,9 +234,11 @@
     "paused_sub": "P pour reprendre, ou TAB pour le Menu Titre",
     "victory": "SECTEUR NETTOYÉ !",
     "victory_sub": "Cliquez ou appuyez sur ESPACE pour continuer",
+    "victory_sub_daily": "Cliquez ou appuyez sur ESPACE pour revenir au défi du jour",
     "victory_sub_list": "Cliquez ou appuyez sur ESPACE pour revenir à la liste",
     "victory_sub_editor": "Cliquez ou appuyez sur ESPACE pour revenir à l'éditeur",
     "victory_sub_touch": "Touchez l'écran pour continuer",
+    "victory_sub_daily_touch": "Touchez l'écran pour revenir au défi du jour",
     "victory_sub_list_touch": "Touchez l'écran pour revenir à la liste",
     "victory_sub_editor_touch": "Touchez l'écran pour revenir à l'éditeur",
     "game_over": "ÉCHEC CRITIQUE - FIN DE PARTIE",
@@ -244,6 +248,7 @@
     "sudden_death": "FOUDRE SURVOLTÉE ACTIVE",
     "portal_warp": "TÉLÉPORTATION !",
     "victory_sub_keys": "Appuyez sur ESPACE pour le secteur suivant",
+    "victory_sub_daily_keys": "Appuyez sur ESPACE pour revenir au défi du jour",
     "victory_sub_list_keys": "Appuyez sur ESPACE pour revenir à la liste",
     "victory_sub_editor_keys": "Appuyez sur ESPACE pour revenir à l'éditeur",
     "game_over_sub_keys": "ESPACE ou R pour relancer le secteur (TAB pour le menu)",

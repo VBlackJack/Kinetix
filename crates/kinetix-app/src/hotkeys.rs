@@ -79,13 +79,26 @@ pub(crate) fn handle_global_hotkeys(keys: Hotkeys) {
 
     if is_key_pressed(KeyCode::F1) {
         profile.cycle_renderer(theme_idx, theme_count);
-        profile.save_prefs(sfx);
-        save_tracker.persist(world, *theme_idx, *lang == Language::Fr, now_sec);
+        profile.save_choices(
+            save_tracker,
+            sfx,
+            world,
+            *theme_idx,
+            *lang == Language::Fr,
+            now_sec,
+        );
     }
     if is_key_pressed(KeyCode::F2) {
         *lang = lang.next();
         set_document_lang(*lang == Language::Fr);
-        save_tracker.persist(world, *theme_idx, *lang == Language::Fr, now_sec);
+        profile.save_choices(
+            save_tracker,
+            sfx,
+            world,
+            *theme_idx,
+            *lang == Language::Fr,
+            now_sec,
+        );
     }
     if LEVEL_CHEAT_ENABLED && is_key_pressed(KeyCode::F3) {
         let next_lvl = (world.current_level_idx + 1) % levels.len();
@@ -102,7 +115,14 @@ pub(crate) fn handle_global_hotkeys(keys: Hotkeys) {
     }
     if is_key_pressed(KeyCode::Tab) {
         if menu.renderer_dirty() {
-            save_tracker.persist(world, *theme_idx, *lang == Language::Fr, now_sec);
+            profile.save_choices(
+                save_tracker,
+                sfx,
+                world,
+                *theme_idx,
+                *lang == Language::Fr,
+                now_sec,
+            );
         }
         *screen = match *screen {
             AppScreen::TitleMenu => AppScreen::InGame,

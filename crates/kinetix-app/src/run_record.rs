@@ -30,6 +30,20 @@ pub enum BoardEnd {
     Lost,
 }
 
+/// A value kept until the key it was computed for changes.
+#[derive(Debug, Default)]
+pub struct Cached<K, V>(Option<(K, V)>);
+
+impl<K: PartialEq, V> Cached<K, V> {
+    /// The value for `key`, computed only when `key` differs from the last one.
+    pub fn get(&mut self, key: K, compute: impl FnOnce() -> V) -> &V {
+        if self.0.as_ref().is_some_and(|(kept, _)| *kept != key) {
+            self.0 = None;
+        }
+        &self.0.get_or_insert_with(|| (key, compute())).1
+    }
+}
+
 /// Follows the board in play: the score it started with, the unlock index before it was won and
 /// the status seen last.
 #[derive(Debug, Clone, Copy)]
@@ -185,6 +199,20 @@ pub fn report_board(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cached_value_is_computed_once_per_key() {
+        let mut cache = Cached::default();
+        let mut computed = 0;
+        for key in [1, 1, 1, 2, 2, 1] {
+            let value = *cache.get(key, || {
+                computed += 1;
+                key * 10
+            });
+            assert_eq!(value, key * 10);
+        }
+        assert_eq!(computed, 3);
+    }
     use kinetix_core::config::{GameConfig, LevelPack};
     use kinetix_core::physics::PackRules;
 

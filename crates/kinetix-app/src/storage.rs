@@ -128,6 +128,35 @@ pub fn open_envelope(text: &str, current: u64) -> Envelope {
     }
 }
 
+/// Name suffix of the copy kept of a corrupt document, on the web and on disk.
+const BACKUP_SUFFIX: &str = ".bak";
+
+/// Text that no version of the game wrote: not JSON, or JSON without a version.
+fn is_corrupt(text: &str) -> bool {
+    open_envelope(text, u64::MAX) == Envelope::Corrupt
+}
+
+/// Writes a browser key, keeping a copy of a corrupt value first. A refused copy leaves the
+/// value as it is.
+#[cfg(any(target_arch = "wasm32", test))]
+fn web_save(
+    key: &str,
+    text: &str,
+    stored: Loaded,
+    mut write: impl FnMut(&str, &str) -> bool,
+) -> Result<(), SaveError> {
+    if let Loaded::Text(old) = &stored {
+        if is_corrupt(old) && !write(&format!("{key}{BACKUP_SUFFIX}"), old) {
+            return Err(SaveError::Blocked);
+        }
+    }
+    if write(key, text) {
+        Ok(())
+    } else {
+        Err(SaveError::Failed)
+    }
+}
+
 /// A typed value stored as one document.
 pub trait StoredDocument: Clone + Default {
     /// The document holding this value.
@@ -267,45 +296,39 @@ pub fn load(doc: Doc) -> Loaded {
 /// Writes a document, replacing its content.
 #[cfg(target_arch = "wasm32")]
 pub fn save(doc: Doc, text: &str) -> Result<(), SaveError> {
-    let key = doc.web_key().as_bytes();
-    let ok = unsafe {
-        kinetix_store_write(
-            key.as_ptr(),
-            key.len() as u32,
-            text.as_ptr(),
-            text.len() as u32,
-        )
-    };
-    if ok == 1 {
-        Ok(())
-    } else {
-        Err(SaveError::Failed)
-    }
+    web_save(doc.web_key(), text, load(doc), |key, value| {
+        let ok = unsafe {
+            kinetix_store_write(
+                key.as_ptr(),
+                key.len() as u32,
+                value.as_ptr(),
+                value.len() as u32,
+            )
+        };
+        ok == 1
+    })
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
-    use super::{Doc, Loaded, SaveError, DOC_COUNT};
+    use super::{is_corrupt, Doc, Loaded, SaveError, BACKUP_SUFFIX, DOC_COUNT};
     use crate::persistence::native::{data_dir, rename_with_retry, write_text_atomic};
     use serde_json::Value;
     use std::io::ErrorKind;
     use std::path::{Path, PathBuf};
     use std::sync::Mutex;
 
-    const BACKUP_SUFFIX: &str = ".bak";
     const READ_ATTEMPTS: usize = 2;
 
     /// Per-session write state of one document.
     #[derive(Debug, Clone, Copy)]
     pub struct State {
-        pub prepared: bool,
         pub disabled: bool,
         pub unloaded: bool,
     }
 
     impl State {
         pub const NEW: Self = Self {
-            prepared: false,
             disabled: false,
             unloaded: false,
         };
@@ -366,17 +389,19 @@ mod native {
         if state.unloaded {
             return Err(SaveError::NotLoaded);
         }
-        if !state.prepared {
-            match read(path) {
+        // Checked at every write: the file may go bad at any time during the session.
+        if !state.disabled {
+            let corrupt = match read(path) {
                 Read::IoFailed => return Err(SaveError::NotLoaded),
-                Read::Corrupt => {
-                    let backup = backup_path(path);
-                    let _ = std::fs::remove_file(&backup);
-                    state.disabled = rename_with_retry(path, &backup).is_err();
-                }
-                Read::Missing | Read::Valid(_) => {}
+                Read::Corrupt => true,
+                Read::Valid(stored) => is_corrupt(&stored),
+                Read::Missing => false,
+            };
+            if corrupt {
+                let backup = backup_path(path);
+                let _ = std::fs::remove_file(&backup);
+                state.disabled = rename_with_retry(path, &backup).is_err();
             }
-            state.prepared = true;
         }
         if state.disabled {
             return Err(SaveError::Blocked);
@@ -475,6 +500,34 @@ mod tests {
         assert_eq!(classify_web_len(12), Ok(12));
     }
 
+    #[test]
+    fn a_corrupt_browser_value_is_copied_aside_before_it_is_replaced() {
+        for old in ["{oops", r#"{"n":3}"#] {
+            let mut written = Vec::new();
+            web_save("k", "new", Loaded::Text(old.into()), |key, value| {
+                written.push((key.to_owned(), value.to_owned()));
+                true
+            })
+            .expect("saved");
+            let copy = ("k.bak".to_owned(), old.to_owned());
+            assert_eq!(written, [copy, ("k".to_owned(), "new".to_owned())]);
+        }
+        let mut keys = Vec::new();
+        let refused = web_save("k", "new", Loaded::Text("{".into()), |key, _| {
+            keys.push(key.to_owned());
+            false
+        });
+        assert_eq!(refused, Err(SaveError::Blocked));
+        assert_eq!(keys, ["k.bak"]);
+        let mut count = 0;
+        web_save("k", "new", Loaded::Text(r#"{"v":1}"#.into()), |_, _| {
+            count += 1;
+            true
+        })
+        .expect("saved");
+        assert_eq!(count, 1);
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     mod files {
         use super::*;
@@ -501,6 +554,19 @@ mod tests {
         impl Drop for TempDir {
             fn drop(&mut self) {
                 let _ = std::fs::remove_dir_all(&self.0);
+            }
+        }
+
+        #[test]
+        fn a_file_without_version_or_gone_bad_mid_session_is_backed_up() {
+            let tmp = TempDir::new("later");
+            let path = tmp.0.join(Doc::Daily.file_name());
+            let mut state = State::NEW;
+            for bad in [r#"{"n":3}"#, "{oops"] {
+                save_at(&path, r#"{"v":1}"#, &mut state).unwrap();
+                std::fs::write(&path, bad).unwrap();
+                save_at(&path, r#"{"v":1}"#, &mut state).unwrap();
+                assert_eq!(std::fs::read_to_string(backup_path(&path)).unwrap(), bad);
             }
         }
 

@@ -32,6 +32,44 @@ const ADDRESS_MAX_LEN: usize = 1024;
 /// Longest text the import field may hand over: a whole share link.
 pub const MAX_IMPORT_LEN: usize = ADDRESS_MAX_LEN + MAX_FRAGMENT_LEN;
 const FRAGMENT_MARK: char = '#';
+/// Marks a share link wherever it was copied from.
+const LEVEL_MARK: &str = "#level=";
+const WEB_SCHEMES: [&str; 2] = ["http://", "https://"];
+
+/// Where the player is when an offer wants to show.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place {
+    Menus,
+    /// A board is on screen, playing, paused or just ended.
+    Board,
+    Editor,
+}
+
+/// How the offer page is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Showing {
+    /// "Not now" and "Save" go back to the board on screen.
+    pub return_to_board: bool,
+    /// Playing the level would end a game or lose a drawn board: the page says so.
+    pub warn: bool,
+}
+
+/// Whether the offer may show now. It waits over the editor and over an editor test.
+/// `resumable` says that a run or a drawn board is kept behind the menus.
+pub fn present(place: Place, editor_test: bool, resumable: bool) -> Option<Showing> {
+    match place {
+        Place::Editor => None,
+        Place::Board if editor_test => None,
+        Place::Board => Some(Showing {
+            return_to_board: true,
+            warn: true,
+        }),
+        Place::Menus => Some(Showing {
+            return_to_board: false,
+            warn: resumable,
+        }),
+    }
+}
 
 /// A level waiting for the player to decide.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -77,8 +115,19 @@ pub fn code_from_input(text: &str) -> Result<String, LevelCodeError> {
     if text.len() > MAX_IMPORT_LEN {
         return Err(too_long(text.len(), MAX_IMPORT_LEN));
     }
-    match text.find(FRAGMENT_MARK) {
-        Some(at) => share_link::parse(&text[at..]).unwrap_or(Err(LevelCodeError::Empty)),
+    // `#` is also the steel cell of a level code, so it alone does not make a link.
+    let start = text.trim_start();
+    let address = WEB_SCHEMES.iter().any(|scheme| start.starts_with(scheme));
+    if !(address || text.contains(LEVEL_MARK) || start.starts_with(FRAGMENT_MARK)) {
+        return Ok(text.to_owned());
+    }
+    match text
+        .find(FRAGMENT_MARK)
+        .and_then(|at| share_link::parse(&text[at..]))
+    {
+        Some(code) => code,
+        None if address => Err(LevelCodeError::Empty),
+        // Not a link after all: the importer says what is wrong with it.
         None => Ok(text.to_owned()),
     }
 }
@@ -108,6 +157,45 @@ mod tests {
         assert_eq!(offer.bricks, 3);
         assert_eq!(code_from_input(&link).expect("link"), offer.code);
         assert_eq!(code_from_input("KTX1:111").as_deref(), Ok("KTX1:111"));
+    }
+
+    #[test]
+    fn a_raw_code_with_any_cell_symbol_goes_to_the_importer_as_typed() {
+        for symbol in [
+            '0', '1', '2', '3', '4', '5', '6', 'E', '#', 'T', 'G', 'M', 'B', 'R',
+        ] {
+            let code = format!("KTX1:1{symbol}1");
+            assert_eq!(code_from_input(&code).as_deref(), Ok(code.as_str()));
+        }
+        for code in ["1#1", "KTX1:#1/1#"] {
+            assert_eq!(code_from_input(code).as_deref(), Ok(code));
+        }
+    }
+
+    #[test]
+    fn a_board_with_steel_survives_export_and_import() {
+        let (config, pack) = data();
+        let mut world = GameWorld::new(config.clone(), &pack.levels);
+        world.import_level_code("KTX1:1#1/#E#").expect("valid");
+        let code = world.export_level_code();
+        let link = share_link::build("https://example.test/", &code);
+        for typed in [code.clone(), link] {
+            let read = code_from_input(&typed).expect("accepted");
+            let mut again = GameWorld::new(config.clone(), &pack.levels);
+            again.import_level_code(&read).expect("imports");
+            assert_eq!(again.export_level_code(), code, "{typed}");
+        }
+    }
+
+    #[test]
+    fn an_offer_waits_over_the_editor_and_remembers_the_board_it_interrupted() {
+        assert_eq!(present(Place::Editor, true, true), None);
+        assert_eq!(present(Place::Board, true, false), None);
+        let over_run = present(Place::Board, false, false).expect("shown");
+        assert!(over_run.return_to_board && over_run.warn);
+        let kept = present(Place::Menus, false, true).expect("shown");
+        assert!(!kept.return_to_board && kept.warn);
+        assert!(!present(Place::Menus, false, false).expect("shown").warn);
     }
 
     #[test]

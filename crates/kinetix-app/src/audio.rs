@@ -348,6 +348,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_pasted_code_with_steel_is_imported() {
+        let pasted = imported_from_clipboard(Some("KTX1:1#1".to_owned())).expect("text");
+        assert_eq!(
+            kinetix_app::shared_level::code_from_input(&pasted).as_deref(),
+            Ok("KTX1:1#1")
+        );
+    }
+
+    #[test]
     fn an_empty_clipboard_is_an_error_and_a_code_passes_through() {
         for empty in [None, Some(String::new()), Some("  \n".to_owned())] {
             assert_eq!(imported_from_clipboard(empty), Err(LevelCodeError::Empty));

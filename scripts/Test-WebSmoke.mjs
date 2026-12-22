@@ -453,6 +453,13 @@ const PAGE_CONTRACTS = `(async () => {
   check(env.kinetix_share_text(0, 0, 0, 0, 0, 0, 0, 0) === 2, "share without a share sheet does not copy");
   check(document.getElementById("kinetix-modal-input").readOnly, "the shared text dialog did not open");
   closeModal();
+  // A share sheet is offered on touch devices only.
+  let sheets = 0;
+  Object.defineProperty(navigator, "share", { configurable: true, value: () => { sheets++; return Promise.resolve(); } });
+  const code = env.kinetix_share_text(0, 0, 0, 0, 0, 0, 0, 0);
+  const touch = env.kinetix_is_touch_device() === 1;
+  check(code === (touch ? 1 : 2) && sheets === (touch ? 1 : 0), "wrong way of sharing for this device");
+  closeModal();
   delete navigator.share;
   return { broken, notes };
 })()`;

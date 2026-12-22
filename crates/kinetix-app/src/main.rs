@@ -51,8 +51,9 @@ use kinetix_app::menu::{
 };
 use kinetix_app::persistence::{load_progress, load_settings, save_settings, Settings};
 use kinetix_app::play_source::PlaySource;
+use kinetix_app::prefs::{setting, Setting};
 use kinetix_app::satisfaction::{level_names, satisfaction_levels as combined_satisfaction_levels};
-use kinetix_app::shared_level::{from_fragment, SharedOffer};
+use kinetix_app::shared_level::{from_fragment, present, Place, SharedOffer, Showing};
 use kinetix_core::config::{GameConfig, LevelPack, ThemeRegistry};
 use kinetix_core::i18n::{I18nCatalog, Language};
 use kinetix_core::level_code::LevelCodeError;
@@ -66,7 +67,8 @@ use render::arena::{
 use render::backdrop::{draw_backdrop, ArtScene, Backdrop, BackdropArt};
 use render::boss::{boss_display_name, draw_boss, BossView};
 use render::hud::{
-    draw_dev_panel, draw_hud, draw_touch_hud, HudContext, HudState, InputKind, TouchScreen,
+    draw_dev_panel, draw_hud, draw_touch_hud, hud_best, hud_heading, HudContext, HudState,
+    InputKind, TouchScreen,
 };
 use render::touch::{draw_touch_overlay, TouchOverlayContext};
 use render::trail::TrailLook;
@@ -85,9 +87,9 @@ use session::{
 };
 use title::{
     add_menu_details, build_menu_model, build_worlds, continue_info, continue_sector,
-    daily_share_text, daily_view, is_sector_unlocked, open_menu_page, pointer_frame,
-    read_menu_input, shareable_day, shared_name, trail_info, MenuDetails, MenuModelCache,
-    MenuModelKey, MenuModelSource, WheelPager,
+    daily_share_text, daily_view, is_sector_unlocked, menu_model_needed, open_menu_page,
+    pointer_frame, read_menu_input, shareable_day, shared_name, trail_info, MenuDetails,
+    MenuModelCache, MenuModelKey, MenuModelSource, WheelPager,
 };
 use tuning::*;
 use vfx::{additive_material, nebula_material, Starfield, WarpGrid};
@@ -140,6 +142,8 @@ struct SettingsContext<'a> {
     lang: &'a mut Language,
     theme_idx: &'a mut usize,
     theme_count: usize,
+    /// Campaign sectors, over which the medals that unlock trails are counted.
+    sectors: usize,
     sfx: &'a mut SoundBank,
     reduce_motion: &'a mut bool,
     profile: &'a mut Profile,
@@ -148,42 +152,44 @@ struct SettingsContext<'a> {
     now_sec: f64,
 }
 
+fn save_choices(ctx: &mut SettingsContext) {
+    ctx.profile.save_choices(
+        ctx.save_tracker,
+        ctx.sfx,
+        ctx.world,
+        *ctx.theme_idx,
+        *ctx.lang == Language::Fr,
+        ctx.now_sec,
+    );
+}
+
 /// Performs the settings actions (language, renderer, sound, music). Returns false when
 /// `action` is not a settings action, so the caller handles it.
 fn apply_settings_action(action: MenuAction, ctx: &mut SettingsContext) -> bool {
-    match action {
-        MenuAction::SetLanguage(language) => {
+    let Some(setting) = setting(action) else {
+        return false;
+    };
+    match setting {
+        Setting::Language(language) => {
             *ctx.lang = language;
             set_document_lang(language == Language::Fr);
-            ctx.save_tracker.persist(
-                ctx.world,
-                *ctx.theme_idx,
-                language == Language::Fr,
-                ctx.now_sec,
-            );
+            save_choices(ctx);
         }
-        MenuAction::CycleRenderer => {
+        Setting::NextRenderer => {
             ctx.profile.cycle_renderer(ctx.theme_idx, ctx.theme_count);
+            save_choices(ctx);
         }
-        MenuAction::PersistRenderer => {
-            ctx.profile.save_prefs(ctx.sfx);
-            ctx.save_tracker.persist(
-                ctx.world,
-                *ctx.theme_idx,
-                *ctx.lang == Language::Fr,
-                ctx.now_sec,
-            );
-        }
-        MenuAction::ToggleSfx => {
+        Setting::KeepRenderer => save_choices(ctx),
+        Setting::ToggleSfx => {
             ctx.sfx.muted = !ctx.sfx.muted;
             persist_audio_settings(ctx.sfx, *ctx.reduce_motion);
         }
-        MenuAction::ToggleMusic => {
+        Setting::ToggleMusic => {
             ctx.sfx.music_enabled = !ctx.sfx.music_enabled;
             persist_audio_settings(ctx.sfx, *ctx.reduce_motion);
         }
         // Zero is muted: the level stays, for the mute keys to come back to it.
-        MenuAction::SetSfxVolume(volume) => {
+        Setting::SfxVolume(volume) => {
             if volume > 0 {
                 ctx.sfx.sfx_volume = volume;
             }
@@ -192,7 +198,7 @@ fn apply_settings_action(action: MenuAction, ctx: &mut SettingsContext) -> bool 
             persist_audio_settings(ctx.sfx, *ctx.reduce_motion);
             ctx.profile.save_prefs(ctx.sfx);
         }
-        MenuAction::SetMusicVolume(volume) => {
+        Setting::MusicVolume(volume) => {
             if volume > 0 {
                 ctx.sfx.music_volume = volume;
             }
@@ -201,13 +207,33 @@ fn apply_settings_action(action: MenuAction, ctx: &mut SettingsContext) -> bool 
             persist_audio_settings(ctx.sfx, *ctx.reduce_motion);
             ctx.profile.save_prefs(ctx.sfx);
         }
-        MenuAction::ToggleReduceMotion => {
+        Setting::ReduceMotion => {
             *ctx.reduce_motion = !*ctx.reduce_motion;
             persist_audio_settings(ctx.sfx, *ctx.reduce_motion);
         }
-        _ => return false,
+        Setting::NextTrail => {
+            let medals = ctx
+                .profile
+                .medal_total(ctx.sectors, ctx.world.max_unlocked_level);
+            ctx.profile.cycle_trail(medals);
+        }
     }
     true
+}
+
+/// The offer page before it is shown.
+const NOT_SHOWN: Showing = Showing {
+    return_to_board: false,
+    warn: false,
+};
+
+/// The clock of a drawing that only moves for show: it stands still under reduced motion.
+fn animation_time(time: f32, reduce_motion: bool) -> f32 {
+    if reduce_motion {
+        0.0
+    } else {
+        time
+    }
 }
 
 /// Volume shown for a channel: silent when switched off, else the last level chosen.
@@ -384,6 +410,10 @@ async fn main() {
     let mut shared_offer: Option<SharedOffer> = None;
     // True while the offer page still has to be shown.
     let mut shared_waiting = false;
+    // How the offer page was opened: what leaving it goes back to.
+    let mut shared_showing = NOT_SHOWN;
+    // True once any board was on screen.
+    let mut board_started = false;
     // True while the power-up generator holds the seed of a daily board.
     let mut daily_seeded = false;
     // True once a campaign run was played, so that Continue may take it up again.
@@ -420,7 +450,14 @@ async fn main() {
         #[cfg(not(target_arch = "wasm32"))]
         if is_quit_requested() {
             set_native_cursor_grab(false);
-            save_tracker.persist(&world, theme_idx, lang == Language::Fr, now_sec);
+            profile.save_choices(
+                &mut save_tracker,
+                &sfx,
+                &world,
+                theme_idx,
+                lang == Language::Fr,
+                now_sec,
+            );
             break;
         }
         let today = daily::day_number(miniquad::date::now() as u64);
@@ -492,15 +529,42 @@ async fn main() {
                 None => {}
             }
         }
-        // The page waits until the editor is left; a game in progress is paused for it.
-        if shared_waiting && screen != AppScreen::Editor {
-            if screen == AppScreen::InGame && world.status == SessionStatus::Playing {
-                world.status = SessionStatus::Paused;
+        // The page waits until the editor and its test are left; a game in progress is paused.
+        if shared_waiting {
+            let place = match screen {
+                AppScreen::TitleMenu => Place::Menus,
+                AppScreen::InGame => Place::Board,
+                AppScreen::Editor => Place::Editor,
+            };
+            let editor_test = session.source == PlaySource::EditorTest;
+            // What Continue or Tab would take up again from the menus.
+            let resumable = board_started
+                && (editor_test
+                    || live_campaign_sector(
+                        campaign_run_started,
+                        session.source,
+                        &world,
+                        level_pack.levels.len(),
+                    )
+                    .is_some());
+            if let Some(showing) = present(place, editor_test, resumable) {
+                if screen == AppScreen::InGame && world.status == SessionStatus::Playing {
+                    world.status = SessionStatus::Paused;
+                }
+                // A second link over the page keeps the way back to the board.
+                shared_showing = Showing {
+                    return_to_board: showing.return_to_board || shared_showing.return_to_board,
+                    warn: showing.warn || shared_showing.warn,
+                };
+                screen = AppScreen::TitleMenu;
+                pause_menu_open = false;
+                menu.open_shared(arena_pointer);
+                shared_waiting = false;
             }
-            screen = AppScreen::TitleMenu;
-            menu.open_shared(arena_pointer);
-            shared_waiting = false;
+        } else if screen != AppScreen::TitleMenu {
+            shared_showing = NOT_SHOWN;
         }
+        board_started |= screen == AppScreen::InGame;
 
         let dev_toggled = toggle_dev_mode(&mut dev_state, &mut effects, i18n, theme);
         let DevKeys {
@@ -600,7 +664,13 @@ async fn main() {
         if profile.take_menu_change() {
             menu_model.invalidate();
         }
-        if screen != AppScreen::Editor {
+        // The pause page holds fixed buttons only, but it is laid out on the frame the pause
+        // begins: the canvas follows every frame.
+        let model = menu_model.current_mut();
+        model.canvas = menu_canvas;
+        model.touch = touch_mode;
+        model.reduce_motion = reduce_motion;
+        if menu_model_needed(screen, world.status) {
             // The high score only matters while the menu shows it; keying on it during play
             // would rebuild the whole model on every new record.
             let shown_high_score = if menu_is_visible(screen, world.status) {
@@ -678,6 +748,7 @@ async fn main() {
             model.shared_level = shared_offer
                 .as_ref()
                 .map(|offer| shared_name(i18n, offer.bricks));
+            model.shared_warns = shared_showing.warn;
             model.daily = Some(view.info);
             model.daily_summary = view.summary;
             model.daily_shareable = view.shareable;
@@ -687,8 +758,9 @@ async fn main() {
             model.sfx_volume = Some(shown_volume(!sfx.muted, sfx.sfx_volume));
             model.music_volume = Some(shown_volume(sfx.music_enabled, sfx.music_volume));
             model.renderer_auto = profile.auto_renderer;
-            model.achievements = profile
-                .achievements(world.max_unlocked_level, &level_pack.levels)
+            let (medals, achieved) = profile.scans(world.max_unlocked_level, &level_pack.levels);
+            let medals = *medals;
+            model.achievements = achieved
                 .iter()
                 .map(|a| AchievementRow {
                     name_key: a.name_key,
@@ -697,7 +769,6 @@ async fn main() {
                     goal: a.goal,
                 })
                 .collect();
-            let medals = profile.medal_total(level_pack.levels.len(), world.max_unlocked_level);
             model.trail = Some(trail_info(
                 i18n,
                 &profile.trails,
@@ -766,6 +837,7 @@ async fn main() {
                         lang: &mut lang,
                         theme_idx: &mut theme_idx,
                         theme_count: theme_reg.themes.len(),
+                        sectors: level_pack.levels.len(),
                         sfx: &mut sfx,
                         reduce_motion: &mut reduce_motion,
                         profile: &mut profile,
@@ -825,11 +897,6 @@ async fn main() {
                             };
                             effects.push_library_toast(i18n, theme, &outcome);
                         }
-                        MenuAction::CycleTrail => {
-                            let medals = profile
-                                .medal_total(level_pack.levels.len(), world.max_unlocked_level);
-                            profile.cycle_trail(medals);
-                        }
                         MenuAction::PlayShared => {
                             if let Some(offer) = &shared_offer {
                                 match start_shared_level(&mut session, &mut world, &offer.code) {
@@ -855,11 +922,23 @@ async fn main() {
                                     // Still on offer, so that it can be tried again.
                                     shared_offer = Some(offer);
                                     shared_waiting = true;
+                                } else {
+                                    if shared_showing.return_to_board {
+                                        // Back to the game, still paused.
+                                        screen = AppScreen::InGame;
+                                    }
+                                    shared_showing = NOT_SHOWN;
                                 }
                                 effects.push_library_toast(i18n, theme, &outcome);
                             }
                         }
-                        MenuAction::DismissShared => shared_offer = None,
+                        MenuAction::DismissShared => {
+                            shared_offer = None;
+                            if shared_showing.return_to_board {
+                                screen = AppScreen::InGame;
+                            }
+                            shared_showing = NOT_SHOWN;
+                        }
                         MenuAction::StartDaily => {
                             start_daily(
                                 &mut session,
@@ -894,13 +973,23 @@ async fn main() {
                         #[cfg(not(target_arch = "wasm32"))]
                         MenuAction::QuitApp => {
                             set_native_cursor_grab(false);
-                            save_tracker.persist(&world, theme_idx, lang == Language::Fr, now_sec);
+                            profile.save_choices(
+                                &mut save_tracker,
+                                &sfx,
+                                &world,
+                                theme_idx,
+                                lang == Language::Fr,
+                                now_sec,
+                            );
                             break;
                         }
                         _ => {}
                     }
                 }
-                if input.enter && screen == AppScreen::InGame {
+                // Going back from the offer page leaves the board exactly as it was.
+                let went_back =
+                    matches!(action, MenuAction::DismissShared | MenuAction::SaveShared);
+                if input.enter && screen == AppScreen::InGame && !went_back {
                     // Started by keyboard: the paddle stays centred until the pointer moves.
                     world.set_paddle_target(arena_w * 0.5);
                     touch_override_active = true;
@@ -1005,6 +1094,7 @@ async fn main() {
                             lang: &mut lang,
                             theme_idx: &mut theme_idx,
                             theme_count: theme_reg.themes.len(),
+                            sectors: level_pack.levels.len(),
                             sfx: &mut sfx,
                             reduce_motion: &mut reduce_motion,
                             profile: &mut profile,
@@ -1055,7 +1145,14 @@ async fn main() {
                 } else if pause_menu_open {
                     // Resumed with P while a previewed renderer was still unsaved.
                     if menu.renderer_dirty() {
-                        save_tracker.persist(&world, theme_idx, lang == Language::Fr, now_sec);
+                        profile.save_choices(
+                            &mut save_tracker,
+                            &sfx,
+                            &world,
+                            theme_idx,
+                            lang == Language::Fr,
+                            now_sec,
+                        );
                     }
                     pause_menu_open = false;
                 }
@@ -1152,10 +1249,24 @@ async fn main() {
                                     enter_editor(&mut session, &mut world);
                                 }
                             }
-                            save_tracker.persist(&world, theme_idx, lang == Language::Fr, now_sec);
+                            profile.save_choices(
+                                &mut save_tracker,
+                                &sfx,
+                                &world,
+                                theme_idx,
+                                lang == Language::Fr,
+                                now_sec,
+                            );
                         }
                         SessionStatus::GameOver => {
-                            save_tracker.persist(&world, theme_idx, lang == Language::Fr, now_sec);
+                            profile.save_choices(
+                                &mut save_tracker,
+                                &sfx,
+                                &world,
+                                theme_idx,
+                                lang == Language::Fr,
+                                now_sec,
+                            );
                             match restart_current(
                                 &session,
                                 &mut world,
@@ -1203,7 +1314,14 @@ async fn main() {
                 }
                 sync_progress(&mut progress_guard, &dev_state, &mut world, session.source);
                 if prev_status == SessionStatus::Playing && world.status != SessionStatus::Playing {
-                    save_tracker.persist(&world, theme_idx, lang == Language::Fr, now_sec);
+                    profile.save_choices(
+                        &mut save_tracker,
+                        &sfx,
+                        &world,
+                        theme_idx,
+                        lang == Language::Fr,
+                        now_sec,
+                    );
                 }
             }
         }
@@ -1409,14 +1527,16 @@ async fn main() {
                 additive: &add_mat,
                 arena: &config.arena,
                 theme,
-                time,
+                time: animation_time(time, reduce_motion),
             });
         }
         draw_hazards(&world, theme);
         draw_paddle_and_lasers(&world, theme, time);
 
         gl_use_material(&add_mat);
-        let medals = profile.medal_total(level_pack.levels.len(), world.max_unlocked_level);
+        let medals = profile
+            .scans(world.max_unlocked_level, &level_pack.levels)
+            .0;
         draw_balls(
             &world,
             theme,
@@ -1453,7 +1573,8 @@ async fn main() {
                 InputKind::Mouse
             },
             world: &world,
-            level_number,
+            heading: hud_heading(session.source, level_number),
+            best: hud_best(session.source, world.high_score, &profile.daily),
             level_name,
             theme,
             renderer_auto: profile.auto_renderer,
@@ -1740,5 +1861,18 @@ mod tests {
         assert_eq!(run_sound(Playing, GameOver, 1, 0), Some(RunSound::GameOver));
         assert_eq!(run_sound(GameOver, GameOver, 0, 0), None);
         assert_eq!(run_sound(Victory, Victory, 3, 3), None);
+    }
+}
+
+#[cfg(test)]
+mod motion_tests {
+    #[test]
+    fn reduced_motion_stops_the_boss_clock() {
+        assert_eq!(super::animation_time(12.5, true), 0.0);
+        assert_eq!(super::animation_time(12.5, false), 12.5);
+        let source = include_str!("main.rs");
+        let boss = &source[source.find("draw_boss(&BossView").expect("boss drawing")..];
+        let call = &boss[..boss.find("});").expect("end of call")];
+        assert!(call.contains("time: animation_time("), "{call}");
     }
 }
