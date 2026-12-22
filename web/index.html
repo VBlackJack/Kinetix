@@ -19,6 +19,16 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
   <title>KINETIX</title>
+  <meta name="description" content="KINETIX is a neon brick breaker with power-ups, bosses and a chapter campaign, playable in the browser with mouse, keyboard or touch.">
+  <meta name="theme-color" content="#08061a">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="KINETIX">
+  <meta property="og:description" content="A neon brick breaker with power-ups, bosses and a chapter campaign, playable in the browser.">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="KINETIX">
+  <meta name="twitter:description" content="A neon brick breaker with power-ups, bosses and a chapter campaign, playable in the browser.">
+  <link rel="icon" type="image/svg+xml" href="icon.svg?v=__KINETIX_BUILD__">
+  <link rel="manifest" href="manifest.webmanifest?v=__KINETIX_BUILD__">
   <style>
     html, body {
       margin: 0;
@@ -32,16 +42,18 @@
       -webkit-user-select: none;
       user-select: none;
     }
+    /* The canvas stays inside the safe areas: controls drawn along its edges must not sit under
+       the home indicator or a notch. --kinetix-vw/vh follow the visual viewport. */
     canvas {
       margin: 0;
       padding: 0;
-      width: 100%;
-      height: 100vh;
-      height: 100dvh;
+      width: calc(var(--kinetix-vw, 100vw) - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
+      height: calc(var(--kinetix-vh, 100vh) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
       display: block;
       background: #060512;
       position: absolute;
-      inset: 0;
+      top: env(safe-area-inset-top, 0px);
+      left: env(safe-area-inset-left, 0px);
       z-index: 0;
       touch-action: none;
     }
@@ -97,6 +109,9 @@
       color: #eef6ff;
       font: 500 14px/1.3 monospace;
       margin-bottom: 14px;
+      -webkit-user-select: text;
+      user-select: text;
+      touch-action: auto;
     }
     .kinetix-dialog-actions {
       display: flex;
@@ -117,11 +132,69 @@
       color: #040510;
       border-color: #00eeff;
     }
+    #kinetix-boot {
+      position: fixed;
+      inset: 0;
+      z-index: 40;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 18px;
+      padding: 24px;
+      box-sizing: border-box;
+      background: #060512;
+      color: #eef6ff;
+      text-align: center;
+      font: 500 15px/1.5 system-ui, -apple-system, sans-serif;
+    }
+    #kinetix-boot[hidden],
+    #kinetix-boot [hidden] {
+      display: none;
+    }
+    .kinetix-boot-name {
+      margin: 0;
+      color: #0ff0ff;
+      font-size: 34px;
+      font-weight: 800;
+      letter-spacing: 0.28em;
+      text-shadow: 0 0 18px rgba(15, 240, 255, 0.6);
+    }
+    .kinetix-boot-track {
+      width: min(280px, 70%);
+      height: 4px;
+      overflow: hidden;
+      border-radius: 2px;
+      background: rgba(15, 240, 255, 0.18);
+    }
+    .kinetix-boot-fill {
+      width: 35%;
+      height: 100%;
+      background: #0ff0ff;
+    }
+    .kinetix-boot-track.indeterminate .kinetix-boot-fill {
+      animation: kinetix-boot-slide 1.2s ease-in-out infinite alternate;
+    }
+    @keyframes kinetix-boot-slide {
+      from { transform: translateX(0); }
+      to { transform: translateX(186%); }
+    }
+    @media (prefers-reduced-motion: reduce) {
+      .kinetix-boot-track.indeterminate .kinetix-boot-fill {
+        animation: none;
+        width: 100%;
+        opacity: 0.5;
+      }
+    }
+    .kinetix-boot-error {
+      margin: 0;
+      max-width: 420px;
+    }
   </style>
 </head>
 <body>
   <canvas id="glcanvas" tabindex="1"></canvas>
-  <button id="kinetix-fs-btn" type="button" aria-label="Fullscreen">[ ]</button>
+  <button id="kinetix-fs-btn" type="button">[ ]</button>
   <div id="kinetix-modal" role="dialog" aria-modal="true">
     <div class="kinetix-dialog">
       <p id="kinetix-modal-msg" class="kinetix-dialog-msg"></p>
@@ -132,7 +205,107 @@
       </div>
     </div>
   </div>
-  <script src="gl.js?v=__KINETIX_BUILD__"></script>
+  <div id="kinetix-boot">
+    <p class="kinetix-boot-name">KINETIX</p>
+    <div id="kinetix-boot-track" class="kinetix-boot-track indeterminate" role="progressbar">
+      <div id="kinetix-boot-fill" class="kinetix-boot-fill"></div>
+    </div>
+    <p id="kinetix-boot-error" class="kinetix-boot-error" role="alert" hidden></p>
+    <button id="kinetix-boot-retry" class="kinetix-dialog-btn primary" type="button" hidden></button>
+  </div>
+  <!-- Boot screen: runs before gl.js so that a failed script load is reported too. -->
+  <script>
+    window.kinetixBuild = "__KINETIX_BUILD__";
+
+    // Page-level texts; everything inside the game is localised by the game itself.
+    const BOOT_TEXTS = {
+      en: {
+        loading: "Loading",
+        fullscreen: "Fullscreen",
+        retry: "Retry",
+        noWebgl: "This game needs WebGL, which is unavailable here. Enable hardware acceleration or try another browser.",
+        noWasm: "This game needs WebAssembly, which this browser does not support. Try an up-to-date browser.",
+        loadFailed: "The game could not be loaded. Check your connection, then retry."
+      },
+      fr: {
+        loading: "Chargement",
+        fullscreen: "Plein écran",
+        retry: "Réessayer",
+        noWebgl: "Ce jeu a besoin de WebGL, indisponible ici. Activez l'accélération matérielle ou essayez un autre navigateur.",
+        noWasm: "Ce jeu a besoin de WebAssembly, que ce navigateur ne prend pas en charge. Essayez un navigateur à jour.",
+        loadFailed: "Le jeu n'a pas pu être chargé. Vérifiez votre connexion, puis réessayez."
+      }
+    };
+
+    // Same choice as the game: the saved language, else the browser language.
+    function preferredLangFr() {
+      let stored = null;
+      try {
+        stored = localStorage.getItem("kinetix_lang");
+      } catch (_) {}
+      if (stored === null) return /^fr\b/i.test(navigator.language || "") ? 1 : 0;
+      return (parseInt(stored, 10) || 0) & 0x1;
+    }
+
+    const boot = (function () {
+      const texts = BOOT_TEXTS[preferredLangFr() ? "fr" : "en"];
+      const root = document.getElementById("kinetix-boot");
+      const track = document.getElementById("kinetix-boot-track");
+      const fill = document.getElementById("kinetix-boot-fill");
+      const errorEl = document.getElementById("kinetix-boot-error");
+      const retry = document.getElementById("kinetix-boot-retry");
+      let finished = false;
+
+      document.documentElement.lang = preferredLangFr() ? "fr" : "en";
+      track.setAttribute("aria-label", texts.loading);
+      document.getElementById("kinetix-fs-btn").setAttribute("aria-label", texts.fullscreen);
+      retry.textContent = texts.retry;
+      retry.addEventListener("click", () => window.location.reload());
+
+      // ratio is null when the download size is unknown.
+      function progress(ratio) {
+        const known = ratio !== null;
+        track.classList.toggle("indeterminate", !known);
+        fill.style.width = known ? Math.round(ratio * 100) + "%" : "";
+        if (known) track.setAttribute("aria-valuenow", String(Math.round(ratio * 100)));
+        else track.removeAttribute("aria-valuenow");
+      }
+
+      function fail(key) {
+        if (finished) return;
+        finished = true;
+        track.hidden = true;
+        errorEl.textContent = texts[key];
+        errorEl.hidden = false;
+        retry.hidden = false;
+        root.hidden = false;
+      }
+
+      function done() {
+        if (finished) return;
+        finished = true;
+        root.hidden = true;
+      }
+
+      // gl.js would answer a missing capability with alert(): check before loading anything.
+      function unsupportedReason() {
+        if (typeof WebAssembly !== "object") return "noWasm";
+        const gl = document.createElement("canvas").getContext("webgl");
+        if (!gl || !gl.getExtension("WEBGL_depth_texture") || !gl.getExtension("OES_vertex_array_object")) {
+          return "noWebgl";
+        }
+        const release = gl.getExtension("WEBGL_lose_context");
+        if (release) release.loseContext();
+        return null;
+      }
+
+      // A trap during the first frame would otherwise leave the loading screen up for ever.
+      window.addEventListener("error", () => fail("loadFailed"));
+
+      return { progress, fail, done, unsupportedReason, isFinished: () => finished };
+    })();
+  </script>
+  <script src="gl.js?v=__KINETIX_BUILD__" onerror="boot.fail('loadFailed')"></script>
   <script>
     const glCanvas = document.getElementById("glcanvas");
     const fsBtn = document.getElementById("kinetix-fs-btn");
@@ -154,8 +327,8 @@
       const vv = window.visualViewport;
       const w = Math.max(1, Math.round(vv ? vv.width : window.innerWidth));
       const h = Math.max(1, Math.round(vv ? vv.height : window.innerHeight));
-      glCanvas.style.width = w + "px";
-      glCanvas.style.height = h + "px";
+      document.documentElement.style.setProperty("--kinetix-vw", w + "px");
+      document.documentElement.style.setProperty("--kinetix-vh", h + "px");
       if (fsBtn) {
         const fsSupported = !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
         const inFs = !!(document.fullscreenElement || document.webkitFullscreenElement);
@@ -234,6 +407,11 @@
         modalOk.click();
       }
     });
+    // miniquad's window listeners cancel clipboard events and the page cancels the context menu:
+    // keep those of the text field away from them so Ctrl+V and right-click paste work.
+    ["paste", "copy", "cut", "contextmenu"].forEach((type) => {
+      modalInput.addEventListener(type, (e) => e.stopPropagation());
+    });
     let lockWanted = false;
     // A lock requested inside a gesture because of the resume mask is kept for this long while the
     // game has not yet set lockWanted (it does so one frame later).
@@ -270,16 +448,31 @@
         const Ctx = window.AudioContext || window.webkitAudioContext;
         if (Ctx) audioCtx = new Ctx();
       }
-      if (audioCtx && audioCtx.state === "suspended") {
+      if (audioCtx && audioCtx.state === "suspended" && !document.hidden) {
         audioCtx.resume();
       }
       return audioCtx;
     }
 
-    function playSweep(type, fStart, fEnd, duration, gainVal) {
+    // Silence a hidden page, and only resume a context that was running before it was hidden.
+    let resumeAudioOnVisible = false;
+    document.addEventListener("visibilitychange", () => {
+      if (!audioCtx) return;
+      if (document.hidden) {
+        if (audioCtx.state === "running") {
+          resumeAudioOnVisible = true;
+          audioCtx.suspend().catch(() => {});
+        }
+      } else if (resumeAudioOnVisible) {
+        resumeAudioOnVisible = false;
+        audioCtx.resume().catch(() => {});
+      }
+    });
+
+    function playSweep(type, fStart, fEnd, duration, gainVal, delay) {
       const ctx = ensureAudio();
       if (!ctx) return;
-      const now = ctx.currentTime;
+      const now = ctx.currentTime + (delay || 0);
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = type;
@@ -291,6 +484,17 @@
       gain.connect(ctx.destination);
       osc.start(now);
       osc.stop(now + duration);
+    }
+
+    // Jingles: one sweep per note, each gliding to note * glide, started `step` seconds apart.
+    const SECTOR_CLEARED = {
+      type: "triangle", notes: [523.25, 659.25, 783.99, 1046.5], glide: 1.0, step: 0.08, duration: 0.14, gain: 0.26
+    };
+    const GAME_OVER = {
+      type: "sawtooth", notes: [392.0, 311.13, 261.63, 196.0], glide: 0.92, step: 0.22, duration: 0.3, gain: 0.2
+    };
+    function playJingle(j) {
+      j.notes.forEach((f, i) => playSweep(j.type, f, f * j.glide, j.duration, j.gain, i * j.step));
     }
 
     // Dynamic Synthwave Bass & Lead Sequencer
@@ -309,8 +513,27 @@
       }
     }, 180);
 
-    miniquad_add_plugin({
+    // The game asks for plain relative paths; the build id is appended here so that a new release
+    // never reads a stale image from the HTTP cache.
+    function versionFileLoads(env) {
+      const loadFile = env.fs_load_file;
+      env.fs_load_file = function (ptr, len) {
+        const open = XMLHttpRequest.prototype.open;
+        XMLHttpRequest.prototype.open = function (method, url, ...rest) {
+          const separator = url.includes("?") ? "&" : "?";
+          return open.call(this, method, url + separator + "v=" + window.kinetixBuild, ...rest);
+        };
+        try {
+          return loadFile(ptr, len);
+        } finally {
+          XMLHttpRequest.prototype.open = open;
+        }
+      };
+    }
+
+    if (typeof miniquad_add_plugin === "function") miniquad_add_plugin({
       register_plugin: function (importObject) {
+        versionFileLoads(importObject.env);
         importObject.env.kinetix_synth_sfx = function (kind, param) {
           switch (kind) {
             case 1:
@@ -339,6 +562,15 @@
             case 8:
               playSweep("sine", 320, 960, 0.22, 0.28);
               break;
+            case 9:
+              playSweep("triangle", 520, 110, 0.4, 0.3);
+              break;
+            case 10:
+              playJingle(SECTOR_CLEARED);
+              break;
+            case 11:
+              playJingle(GAME_OVER);
+              break;
           }
         };
         importObject.env.kinetix_set_music = function (enabled, intensity) {
@@ -347,8 +579,13 @@
         };
         importObject.env.kinetix_save_state = function (hs, unlocked, theme, langFr) {
           try {
-            localStorage.setItem("kinetix_hs", String(hs));
-            localStorage.setItem("kinetix_unlocked", String(unlocked));
+            // Progress only goes up: a second open tab must not lower it.
+            const keepBest = (key, value) => {
+              const stored = parseInt(localStorage.getItem(key), 10) || 0;
+              localStorage.setItem(key, String(Math.max(stored, value >>> 0)));
+            };
+            keepBest("kinetix_hs", hs);
+            keepBest("kinetix_unlocked", unlocked);
             localStorage.setItem("kinetix_theme", String(theme));
             localStorage.setItem("kinetix_lang", String(langFr));
           } catch (_) {}
@@ -364,11 +601,7 @@
           try {
             const u = (parseInt(localStorage.getItem("kinetix_unlocked") || "0", 10) || 0) & 0xFFFF;
             const t = (parseInt(localStorage.getItem("kinetix_theme") || "0", 10) || 0) & 0xFF;
-            const storedLang = localStorage.getItem("kinetix_lang");
-            const l = storedLang === null
-              ? (/^fr\b/i.test(navigator.language || "") ? 1 : 0)
-              : ((parseInt(storedLang, 10) || 0) & 0x1);
-            return u | (t << 16) | (l << 24);
+            return u | (t << 16) | (preferredLangFr() << 24);
           } catch (_) {
             return 0;
           }
@@ -401,7 +634,7 @@
             if (value === null) return -1;
             return new TextEncoder().encode(value).length;
           } catch (_) {
-            return -1;
+            return -2;
           }
         };
         importObject.env.kinetix_store_read = function (keyPtr, keyLen, bufPtr, bufCap) {
@@ -687,7 +920,77 @@
       if (!lockIsWanted()) nativeExitPointerLock();
     };
 
-    load("kinetix-app.wasm?v=__KINETIX_BUILD__");
+    // The loading screen is removed one frame after the game's first draw call.
+    function watchFirstDraw(env) {
+      let drawn = false;
+      ["glDrawElements", "glDrawElementsInstanced"].forEach((name) => {
+        const draw = env[name];
+        env[name] = function (...args) {
+          if (!drawn) {
+            drawn = true;
+            requestAnimationFrame(boot.done);
+          }
+          return draw.apply(this, args);
+        };
+      });
+    }
+
+    // Wraps the response body to report the download progress. The size is unknown when the
+    // server compresses the transfer, as Content-Length then counts compressed bytes.
+    function trackProgress(response) {
+      const encoding = response.headers.get("Content-Encoding");
+      const total = !encoding || encoding === "identity"
+        ? parseInt(response.headers.get("Content-Length"), 10) || 0
+        : 0;
+      if (!total || !response.body) return response;
+      const reader = response.body.getReader();
+      let received = 0;
+      const body = new ReadableStream({
+        async pull(controller) {
+          const { done, value } = await reader.read();
+          if (done) {
+            controller.close();
+            return;
+          }
+          received += value.byteLength;
+          boot.progress(Math.min(1, received / total));
+          controller.enqueue(value);
+        }
+      });
+      return new Response(body, { headers: { "Content-Type": "application/wasm" } });
+    }
+
+    // Same steps as gl.js load(), which only logs its failures and reports no progress.
+    async function startGame(url) {
+      const response = await fetch(url);
+      if (!response.ok) throw new Error("HTTP " + response.status + " for " + url);
+      register_plugins(plugins);
+      watchFirstDraw(importObject.env);
+      const tracked = trackProgress(response);
+      const module = typeof WebAssembly.compileStreaming === "function" &&
+        /^application\/wasm/.test(tracked.headers.get("Content-Type") || "")
+        ? await WebAssembly.compileStreaming(tracked)
+        : await WebAssembly.compile(await tracked.arrayBuffer());
+      add_missing_functions_stabs(module);
+      const instance = await WebAssembly.instantiate(module, importObject);
+      wasm_memory = instance.exports.memory;
+      wasm_exports = instance.exports;
+      if (wasm_exports.crate_version() !== version) {
+        console.error("Version mismatch between gl.js and the miniquad crate");
+      }
+      init_plugins(plugins);
+      instance.exports.main();
+    }
+
+    const unsupported = boot.unsupportedReason();
+    if (unsupported) {
+      boot.fail(unsupported);
+    } else if (!boot.isFinished()) {
+      startGame("kinetix-app.wasm?v=__KINETIX_BUILD__").catch((error) => {
+        console.error(error);
+        boot.fail("loadFailed");
+      });
+    }
   </script>
 </body>
 </html>
