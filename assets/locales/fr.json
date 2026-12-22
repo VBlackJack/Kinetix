@@ -225,5 +225,75 @@
     "modal_import": "IMPORTER",
     "modal_cancel": "FERMER",
     "modal_placeholder": "KTX1:..."
+  },
+  "medals": {
+    "title": "MÉDAILLES",
+    "total": "MÉDAILLES {won}/{total}",
+    "new": "NOUVELLE MÉDAILLE !",
+    "cleared": {
+      "name": "TERMINÉ",
+      "desc": "Terminer le secteur"
+    },
+    "flawless": {
+      "name": "SANS FAUTE",
+      "desc": "Le terminer sans perdre de balle"
+    },
+    "fast": {
+      "name": "ÉCLAIR",
+      "desc": "Le terminer dans le temps imparti"
+    }
+  },
+  "daily": {
+    "title": "DÉFI DU JOUR",
+    "play": "JOUER LE DÉFI",
+    "done": "DÉFI RÉUSSI",
+    "streak": "SÉRIE : {count}",
+    "best_streak": "MEILLEURE SÉRIE : {count}",
+    "best_time": "MEILLEUR TEMPS : {time}"
+  },
+  "achievements": {
+    "title": "SUCCÈS",
+    "first_boss": {
+      "name": "TUEUR DE GÉANTS",
+      "desc": "Vaincre un premier boss"
+    },
+    "flawless": {
+      "name": "INTOUCHABLE",
+      "desc": "Obtenir 25 médailles sans faute"
+    },
+    "fast": {
+      "name": "VIF-ARGENT",
+      "desc": "Obtenir 50 médailles éclair"
+    },
+    "world_cleared": {
+      "name": "TOUR DU MONDE",
+      "desc": "Terminer tous les secteurs d'un monde"
+    },
+    "boss_master": {
+      "name": "MAÎTRE DES BOSS",
+      "desc": "Obtenir les trois médailles sur un boss"
+    },
+    "streak": {
+      "name": "HABITUÉ",
+      "desc": "Tenir 7 jours de suite au défi du jour"
+    }
+  },
+  "trails": {
+    "title": "TRAÎNÉES",
+    "locked": "{count} MÉDAILLES REQUISES",
+    "classic": "CLASSIQUE",
+    "ember": "BRAISE",
+    "frost": "GIVRE",
+    "toxic": "TOXIQUE",
+    "comet": "COMÈTE",
+    "plasma": "PLASMA",
+    "nova": "NOVA",
+    "prism": "PRISME"
+  },
+  "share": {
+    "button": "PARTAGER",
+    "copied": "COPIÉ DANS LE PRESSE-PAPIERS",
+    "link_button": "COPIER LE LIEN",
+    "daily": "KINETIX - Défi du jour {date}\nSecteur : {sector}\nTemps : {time}\nMédailles : {medals}\nSérie : {streak}"
   }
 }

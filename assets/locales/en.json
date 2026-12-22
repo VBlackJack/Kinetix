@@ -225,5 +225,75 @@
     "modal_import": "IMPORT",
     "modal_cancel": "CLOSE",
     "modal_placeholder": "KTX1:..."
+  },
+  "medals": {
+    "title": "MEDALS",
+    "total": "MEDALS {won}/{total}",
+    "new": "NEW MEDAL!",
+    "cleared": {
+      "name": "CLEARED",
+      "desc": "Clear the sector"
+    },
+    "flawless": {
+      "name": "FLAWLESS",
+      "desc": "Clear it without losing a ball"
+    },
+    "fast": {
+      "name": "FAST",
+      "desc": "Clear it within the target time"
+    }
+  },
+  "daily": {
+    "title": "DAILY BOARD",
+    "play": "PLAY TODAY'S BOARD",
+    "done": "DAILY BOARD CLEARED",
+    "streak": "STREAK: {count}",
+    "best_streak": "BEST STREAK: {count}",
+    "best_time": "BEST TIME: {time}"
+  },
+  "achievements": {
+    "title": "ACHIEVEMENTS",
+    "first_boss": {
+      "name": "GIANT SLAYER",
+      "desc": "Beat your first boss"
+    },
+    "flawless": {
+      "name": "UNTOUCHABLE",
+      "desc": "Earn 25 flawless medals"
+    },
+    "fast": {
+      "name": "QUICKSILVER",
+      "desc": "Earn 50 fast medals"
+    },
+    "world_cleared": {
+      "name": "WORLD TOUR",
+      "desc": "Clear every sector of one world"
+    },
+    "boss_master": {
+      "name": "BOSS MASTER",
+      "desc": "Earn all three medals on a boss sector"
+    },
+    "streak": {
+      "name": "REGULAR",
+      "desc": "Reach a 7-day streak on the daily board"
+    }
+  },
+  "trails": {
+    "title": "BALL TRAILS",
+    "locked": "{count} MEDALS TO UNLOCK",
+    "classic": "CLASSIC",
+    "ember": "EMBER",
+    "frost": "FROST",
+    "toxic": "TOXIC",
+    "comet": "COMET",
+    "plasma": "PLASMA",
+    "nova": "NOVA",
+    "prism": "PRISM"
+  },
+  "share": {
+    "button": "SHARE",
+    "copied": "COPIED TO CLIPBOARD",
+    "link_button": "COPY LINK",
+    "daily": "KINETIX - Daily board {date}\nSector: {sector}\nTime: {time}\nMedals: {medals}\nStreak: {streak}"
   }
 }

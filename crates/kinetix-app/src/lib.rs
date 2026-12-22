@@ -16,9 +16,15 @@
 
 //! Pure, testable application logic shared with the `kinetix-app` binary.
 
+pub mod achievements;
+pub mod daily;
 pub mod frame_budget;
 pub mod library;
 pub mod menu;
 pub mod persistence;
 pub mod play_source;
+pub mod records;
 pub mod satisfaction;
+pub mod share_link;
+pub mod storage;
+pub mod trails;

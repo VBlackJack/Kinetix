@@ -1,0 +1,12 @@
+{
+  "trails": [
+    {"id": "classic", "name_key": "trails.classic", "required_medals": 0, "colors": [], "style": "ribbon"},
+    {"id": "ember", "name_key": "trails.ember", "required_medals": 5, "colors": [[255, 190, 60, 255], [255, 70, 20, 200]], "style": "sparks"},
+    {"id": "frost", "name_key": "trails.frost", "required_medals": 20, "colors": [[210, 250, 255, 255], [60, 150, 255, 200]], "style": "ribbon"},
+    {"id": "toxic", "name_key": "trails.toxic", "required_medals": 50, "colors": [[180, 255, 60, 255], [20, 170, 90, 200]], "style": "sparks"},
+    {"id": "comet", "name_key": "trails.comet", "required_medals": 100, "colors": [[255, 255, 255, 255], [120, 170, 255, 210]], "style": "comet"},
+    {"id": "plasma", "name_key": "trails.plasma", "required_medals": 200, "colors": [[255, 80, 220, 255], [110, 60, 255, 200]], "style": "ribbon"},
+    {"id": "nova", "name_key": "trails.nova", "required_medals": 400, "colors": [[255, 240, 170, 255], [255, 120, 60, 210]], "style": "comet"},
+    {"id": "prism", "name_key": "trails.prism", "required_medals": 800, "colors": [[255, 60, 60, 255], [255, 220, 40, 255], [60, 255, 140, 255], [50, 190, 255, 255], [190, 90, 255, 255]], "style": "prism"}
+  ]
+}
