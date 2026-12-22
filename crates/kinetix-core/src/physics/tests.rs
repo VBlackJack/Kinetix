@@ -154,6 +154,9 @@ fn centre_inside_boss_damages_once() {
         max_hp: 18,
         fire_timer: 100.0,
         hit_flash: 0.0,
+        presence: 1.0,
+        telegraph: 0.0,
+        motion: BossMotion::default(),
     });
     step(&mut w, CONTACT_SUBSTEPS * 2);
     let boss = w.boss.as_ref().expect("boss alive");
@@ -202,6 +205,9 @@ fn boss_at(x: f32, vx: f32) -> BossEntity {
         max_hp: BOSS_TEST_HP,
         fire_timer: 1000.0,
         hit_flash: 0.0,
+        presence: 1.0,
+        telegraph: 0.0,
+        motion: BossMotion::default(),
     }
 }
 
@@ -364,6 +370,7 @@ fn boss_hazard_shrinks_paddle_without_score_or_toast() {
     let score = w.score;
     w.hazards.push(HazardProjectile {
         x: w.paddle_x,
+        vx: 0.0,
         y: w.config.arena.paddle_y,
         vy: 0.0,
         radius: HAZARD_RADIUS,
@@ -497,6 +504,9 @@ fn boss_kill_points_use_the_configured_multiplier() {
         max_hp: 1,
         fire_timer: 1000.0,
         hit_flash: 0.0,
+        presence: 1.0,
+        telegraph: 0.0,
+        motion: BossMotion::default(),
     });
     w.balls[0].x = bx + 50.0;
     w.balls[0].y = by + 40.0 + w.balls[0].radius - 1.0;
@@ -1252,4 +1262,58 @@ fn level_time_stands_still_while_every_ball_is_held() {
     w.launch_or_fire(&mut events);
     w.update(BOSS_PIN_DT, &mut events);
     assert_eq!(w.level_elapsed, BOSS_PIN_DT);
+}
+
+#[test]
+fn a_stalled_ball_is_nudged_without_changing_speed() {
+    let mut w = empty_world(960.0, 600.0, 0.6, -0.8);
+    let period = w.config.gameplay.ball_trap_nudge_sec;
+    let speed = w.balls[0].speed;
+    for _ in 0..2 {
+        let before = (w.balls[0].vx, w.balls[0].vy);
+        w.balls[0].stall_timer = period;
+        step(&mut w, 1);
+        let ball = &w.balls[0];
+        assert_ne!((ball.vx, ball.vy), before);
+        assert!((ball.vx.hypot(ball.vy) - 1.0).abs() < EPS);
+        assert!(ball.vy.abs() >= MIN_VERTICAL_RATIO);
+        assert_eq!(ball.speed, speed);
+        assert_eq!(ball.stall_timer, 0.0);
+    }
+}
+
+#[test]
+fn paddle_contact_and_damage_restart_the_stall_clock() {
+    let mut w = empty_world(960.0, 0.0, 0.0, 1.0);
+    w.balls[0].x = w.paddle_x;
+    w.balls[0].y = w.config.arena.paddle_y - w.config.paddle.height * 0.5 - 5.0;
+    w.balls[0].stall_timer = 5.0;
+    step(&mut w, 1);
+    assert_eq!(w.balls[0].stall_timer, 0.0);
+
+    let mut w = empty_world(950.0, 400.0 - 9.0 + 2.0, 0.0, 1.0);
+    w.bricks.push(brick(900.0, 400.0, standard(2, 2, 4)));
+    w.balls[0].stall_timer = 5.0;
+    step(&mut w, 1);
+    assert_eq!(w.balls[0].stall_timer, 0.0);
+}
+
+#[test]
+fn a_laser_does_not_jump_over_a_mini_brick_on_a_slow_frame() {
+    let mut w = empty_world(400.0, 800.0, 0.0, -1.0);
+    w.bricks.push(Brick::new(
+        900.0,
+        400.0,
+        100.0,
+        FINE_MIN_BRICK_SIZE,
+        0.0,
+        standard(1, 1, 0),
+        0.0,
+    ));
+    w.lasers.push(LaserBolt {
+        x: 950.0,
+        y: 400.0 + FINE_MIN_BRICK_SIZE + LASER_HEIGHT + 1.0,
+    });
+    w.update(MAX_FRAME_DT, &mut Vec::new());
+    assert!(w.bricks.is_empty());
 }
