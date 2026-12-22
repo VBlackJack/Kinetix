@@ -17,7 +17,94 @@
 //! Pointer capture, drift protection, and touch-deck gesture handling.
 
 use crate::tuning::*;
+use kinetix_core::physics::SessionStatus;
 use macroquad::prelude::*;
+
+/// True once the run is over, won or lost.
+pub fn is_end_status(status: SessionStatus) -> bool {
+    matches!(status, SessionStatus::Victory | SessionStatus::GameOver)
+}
+
+/// Keeps an end screen up for a moment, so an input meant for the ball does not skip it.
+#[derive(Debug, Default)]
+pub struct EndScreenGate {
+    ended_at: Option<f64>,
+}
+
+impl EndScreenGate {
+    /// Records when the end screen appeared. Call after the world update.
+    pub fn observe(&mut self, status: SessionStatus, now_sec: f64) {
+        if !is_end_status(status) {
+            self.ended_at = None;
+        } else if self.ended_at.is_none() {
+            self.ended_at = Some(now_sec);
+        }
+    }
+
+    /// True while no input may leave the end screen.
+    pub fn locked(&self, status: SessionStatus, now_sec: f64) -> bool {
+        is_end_status(status)
+            && self
+                .ended_at
+                .is_some_and(|at| now_sec - at < END_SCREEN_LOCK_SEC)
+    }
+}
+
+/// Asks for a second [R] before a live run is thrown away.
+#[derive(Debug, Default)]
+pub struct RestartConfirm {
+    armed_at: Option<f64>,
+}
+
+impl RestartConfirm {
+    /// Handles an [R] press; true when the board must restart now. An end screen restarts at
+    /// once, a live run on the second press.
+    pub fn press(&mut self, status: SessionStatus, now_sec: f64) -> bool {
+        if self.restarts_at_once(status, now_sec) {
+            self.armed_at = None;
+            true
+        } else {
+            self.armed_at = Some(now_sec);
+            false
+        }
+    }
+
+    /// True when the next [R] press restarts.
+    pub fn restarts_at_once(&self, status: SessionStatus, now_sec: f64) -> bool {
+        is_end_status(status)
+            || self
+                .armed_at
+                .is_some_and(|at| now_sec - at <= RESTART_CONFIRM_SEC)
+    }
+
+    pub fn disarm(&mut self) {
+        self.armed_at = None;
+    }
+}
+
+/// The editor paints only from a button pressed inside it, never from the press that opened it.
+#[derive(Debug, Default)]
+pub struct PaintGate {
+    ready: bool,
+}
+
+impl PaintGate {
+    /// `pressed` is a new press of a paint button this frame; returns true when painting is on.
+    pub fn update(&mut self, pressed: bool) -> bool {
+        self.ready |= pressed;
+        self.ready
+    }
+
+    pub fn reset(&mut self) {
+        self.ready = false;
+    }
+}
+
+/// Whether the pointer position may move the paddle this frame. Never on the frame play resumes;
+/// after keyboard or touch control, or a resume, only once the pointer really moves.
+pub fn pointer_drives_paddle(resumed: bool, held: bool, pointer_moved: bool) -> bool {
+    !resumed && (pointer_moved || !held)
+}
 
 /// Seeds the virtual cursor X when the grab starts. A session that is already running keeps the
 /// paddle where it is (the accumulated raw mouse position has drifted from the window); only a
@@ -294,6 +381,22 @@ pub struct TouchDeckState {
 }
 
 impl TouchDeckState {
+    /// Processes the frame when the deck is in use; otherwise forgets the dragging finger, whose
+    /// release would go unseen.
+    pub fn update_if(
+        &mut self,
+        active: bool,
+        touches: &[LogicalTouch],
+        layout: &TouchDeckLayout,
+        arena_rect: Rect,
+    ) -> TouchFrameResult {
+        if !active {
+            self.drag_touch_id = None;
+            return TouchFrameResult::default();
+        }
+        self.update(touches, layout, arena_rect)
+    }
+
     pub fn update(
         &mut self,
         touches: &[LogicalTouch],
@@ -447,6 +550,70 @@ mod tests {
     }
 
     #[test]
+    fn an_inactive_touch_deck_forgets_the_dragging_finger() {
+        let layout = touch_deck_layout(390.0, 844.0, 520.0);
+        let arena = Rect::new(0.0, 300.0, 390.0, 220.0);
+        let mut state = TouchDeckState {
+            drag_touch_id: Some(7),
+            ..Default::default()
+        };
+        state.update_if(false, &[], &layout, arena);
+        assert_eq!(state.drag_touch_id, None);
+    }
+
+    #[test]
+    fn an_end_screen_is_locked_for_a_moment() {
+        let mut gate = EndScreenGate::default();
+        gate.observe(SessionStatus::Playing, 1.0);
+        assert!(!gate.locked(SessionStatus::Playing, 1.0));
+        gate.observe(SessionStatus::Victory, 10.0);
+        gate.observe(SessionStatus::Victory, 10.4);
+        assert!(gate.locked(SessionStatus::Victory, 10.4));
+        assert!(!gate.locked(SessionStatus::Victory, 10.0 + END_SCREEN_LOCK_SEC));
+        gate.observe(SessionStatus::Playing, 11.0);
+        gate.observe(SessionStatus::GameOver, 12.0);
+        assert!(gate.locked(SessionStatus::GameOver, 12.1));
+    }
+
+    #[test]
+    fn a_live_run_restarts_on_the_second_press_only() {
+        for status in [SessionStatus::Playing, SessionStatus::Paused] {
+            let mut confirm = RestartConfirm::default();
+            assert!(!confirm.press(status, 5.0));
+            assert!(confirm.restarts_at_once(status, 6.0));
+            assert!(confirm.press(status, 6.0));
+            assert!(!confirm.press(status, 6.1), "confirmed once only");
+            assert!(
+                !confirm.press(status, 6.2 + RESTART_CONFIRM_SEC),
+                "too late"
+            );
+            confirm.disarm();
+            assert!(!confirm.restarts_at_once(status, 8.3));
+        }
+        for status in [SessionStatus::Victory, SessionStatus::GameOver] {
+            assert!(RestartConfirm::default().press(status, 0.0));
+        }
+    }
+
+    #[test]
+    fn the_editor_waits_for_a_new_press_before_painting() {
+        let mut gate = PaintGate::default();
+        assert!(!gate.update(false), "button still held from before");
+        assert!(gate.update(true));
+        assert!(gate.update(false), "the stroke goes on");
+        gate.reset();
+        assert!(!gate.update(false));
+    }
+
+    #[test]
+    fn the_pointer_does_not_move_the_paddle_on_resume_or_while_held_still() {
+        assert!(!pointer_drives_paddle(true, false, true));
+        assert!(!pointer_drives_paddle(false, true, false));
+        assert!(pointer_drives_paddle(false, true, true));
+        assert!(pointer_drives_paddle(false, false, false));
+    }
+
+    #[test]
     fn touch_deck_never_overlaps_arena_in_portrait_or_landscape() {
         for (sw, sh, reserve) in [
             (390.0_f32, 844.0_f32, TOUCH_DECK_PORTRAIT_RESERVE_H),
@@ -471,5 +638,44 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn absolute_input_is_detected_by_oversized_deltas() {
+        assert!(!absolute_input_detected(120.0, 1000.0));
+        assert!(!absolute_input_detected(-1000.0, 1000.0));
+        assert!(absolute_input_detected(1500.0, 1000.0));
+        assert!(absolute_input_detected(-1500.0, 1000.0));
+    }
+
+    #[test]
+    fn virtual_cursor_seed_and_advance_are_clamped() {
+        // New session: seeded from the mouse. Running session: kept at the paddle.
+        assert_eq!(
+            seed_virtual_cursor_x(false, 700.0, 500.0, 100.0, 900.0),
+            500.0
+        );
+        assert_eq!(
+            seed_virtual_cursor_x(false, 700.0, -40.0, 100.0, 900.0),
+            100.0
+        );
+        assert_eq!(
+            seed_virtual_cursor_x(false, 700.0, 5000.0, 100.0, 900.0),
+            900.0
+        );
+        assert_eq!(
+            seed_virtual_cursor_x(true, 700.0, 5000.0, 100.0, 900.0),
+            700.0
+        );
+        assert_eq!(
+            seed_virtual_cursor_x(true, 50.0, 500.0, 100.0, 900.0),
+            100.0
+        );
+        assert_eq!(advance_virtual_cursor_x(500.0, 30.0, 100.0, 900.0), 530.0);
+        assert_eq!(
+            advance_virtual_cursor_x(500.0, -9999.0, 100.0, 900.0),
+            100.0
+        );
+        assert_eq!(advance_virtual_cursor_x(500.0, 9999.0, 100.0, 900.0), 900.0);
     }
 }

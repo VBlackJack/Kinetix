@@ -114,6 +114,20 @@ pub const CONTROLS_KEYS: &[&str] = &[
     "controls.restart_hint",
 ];
 
+/// The line of the reference that only builds with the level cheat show.
+const LEVEL_HINT_KEY: &str = "controls.level_hint";
+
+/// The controls listed by a build with or without the level cheat.
+pub(super) fn listed_controls(level_cheat: bool) -> impl Iterator<Item = &'static str> {
+    CONTROLS_KEYS
+        .iter()
+        .copied()
+        .filter(move |&key| level_cheat || key != LEVEL_HINT_KEY)
+}
+
+/// Debug-only "next sector" cheat (F3); release builds neither bind the key nor advertise it.
+pub const LEVEL_CHEAT_ENABLED: bool = cfg!(debug_assertions);
+
 /// Pages of the menu.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PageId {
@@ -496,14 +510,20 @@ fn build_home(layout: &mut PageLayout, model: &MenuModel) {
             Activation::Navigate(PageId::Satisfaction),
         ),
         (
-            "menu.home.button.editor",
-            Activation::Navigate(PageId::Library),
-        ),
-        (
             "menu.home.button.options",
             Activation::Navigate(PageId::Options),
         ),
     ];
+    if model.editor_available {
+        // Before the options, after the two play modes.
+        entries.insert(
+            2,
+            (
+                "menu.home.button.editor",
+                Activation::Navigate(PageId::Library),
+            ),
+        );
+    }
     if model.quit_supported {
         entries.push((
             "menu.home.button.quit",
@@ -697,7 +717,7 @@ fn build_controls(layout: &mut PageLayout) {
     layout
         .texts
         .push(page_title(Label::Key("menu.controls.title")));
-    for (i, key) in CONTROLS_KEYS.iter().enumerate() {
+    for (i, key) in listed_controls(LEVEL_CHEAT_ENABLED).enumerate() {
         layout.texts.push(TextItem {
             label: Label::Key(key),
             x: PANEL_CENTER_X,
@@ -764,13 +784,15 @@ fn build_library(layout: &mut PageLayout, model: &MenuModel, list_page: usize) {
         align: Align::Right,
         tone: Tone::Primary,
     });
-    layout.widgets.push(widget(
-        row_rect(LIST_TOP_Y, 0, ROW_W),
-        Label::Key("menu.library.button.new"),
-        SIZE_BUTTON,
-        Role::Extra,
-        Activation::Emit(MenuAction::OpenEditor),
-    ));
+    if model.editor_available {
+        layout.widgets.push(widget(
+            row_rect(LIST_TOP_Y, 0, ROW_W),
+            Label::Key("menu.library.button.new"),
+            SIZE_BUTTON,
+            Role::Extra,
+            Activation::Emit(MenuAction::OpenEditor),
+        ));
+    }
     set_paging(layout, model.library.len(), LIBRARY_PER_PAGE, list_page);
     if model.library.is_empty() {
         layout.texts.push(TextItem {

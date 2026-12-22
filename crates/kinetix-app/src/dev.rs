@@ -15,10 +15,17 @@
  */
 
 //! Hidden developer mode state: sector number entry, power-up selection and the guard that
-//! keeps tested levels from ever touching the saved progress.
+//! keeps tested levels from ever touching the saved progress, followed by the developer keys.
 
-use crate::tuning::DEV_SECTOR_DIGITS_MAX;
-use kinetix_core::physics::PowerUpKind;
+use crate::effects::Effects;
+use crate::session::Session;
+use crate::tuning::*;
+use crate::{menu_is_visible, AppScreen};
+use kinetix_app::play_source::PlaySource;
+use kinetix_core::config::{LevelDef, ThemeDef};
+use kinetix_core::i18n::I18nCatalog;
+use kinetix_core::physics::{GameEvent, GameWorld, PowerUpCapsule, PowerUpKind, MAX_CAPSULES};
+use macroquad::prelude::*;
 
 /// Session-only developer mode state. Never persisted.
 #[derive(Default)]
@@ -136,6 +143,145 @@ impl ProgressGuard {
     }
 }
 
+/// Switches the developer mode on its hidden chord. Returns true when the chord was pressed this
+/// frame, so its letter is not also read as a game key.
+pub(crate) fn toggle_dev_mode(
+    dev_state: &mut DevState,
+    effects: &mut Effects,
+    i18n: &I18nCatalog,
+    theme: &ThemeDef,
+) -> bool {
+    let chord_held = (is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl))
+        && (is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift));
+    let dev_toggled = chord_held && is_key_pressed(DEV_TOGGLE_KEY);
+    if dev_toggled {
+        dev_state.toggle();
+        let toast_key = if dev_state.active {
+            "dev.toast.on"
+        } else {
+            "dev.toast.off"
+        };
+        effects.push_toast(i18n.t(toast_key), theme.text_accent);
+    }
+    dev_toggled
+}
+
+/// Keys of this frame that the developer mode used up, so nothing else reacts to them.
+pub(crate) struct DevKeys {
+    pub(crate) enter_consumed: bool,
+    pub(crate) esc_consumed: bool,
+}
+
+/// Developer keys: sector entry and stepping, power-ups, invulnerability and board clearing.
+pub(crate) fn handle_dev_keys(
+    dev_state: &mut DevState,
+    world: &mut GameWorld,
+    session: &mut Session,
+    screen: &mut AppScreen,
+    events: &mut Vec<GameEvent>,
+    levels: &[LevelDef],
+) -> DevKeys {
+    let mut dev_enter_consumed = false;
+    let mut dev_esc_consumed = false;
+    if dev_state.active {
+        let level_count = levels.len();
+        let mut jump_to: Option<usize> = None;
+        // A jump would discard the editor board, so number entry is limited to the title and the game.
+        let entry_screen = *screen != AppScreen::Editor;
+        if is_key_pressed(DEV_HELP_KEY) {
+            dev_state.help_visible = !dev_state.help_visible;
+        }
+        if entry_screen {
+            for (key, digit) in DEV_DIGIT_KEYS {
+                if is_key_pressed(key) {
+                    push_sector_digit(&mut dev_state.buffer, digit);
+                }
+            }
+        } else {
+            dev_state.buffer.clear();
+        }
+        if is_key_pressed(KeyCode::Backspace) {
+            dev_state.buffer.pop();
+        }
+        if is_key_pressed(KeyCode::Escape) && !dev_state.buffer.is_empty() {
+            dev_state.buffer.clear();
+            dev_esc_consumed = true;
+        }
+        if is_key_pressed(KeyCode::Enter) && !dev_state.buffer.is_empty() {
+            dev_enter_consumed = true;
+            jump_to = resolve_sector(&dev_state.buffer, level_count);
+            dev_state.buffer.clear();
+        }
+        if *screen == AppScreen::InGame {
+            if is_key_pressed(DEV_PREV_LEVEL_KEY) {
+                jump_to = Some(step_level(world.current_level_idx, level_count, false));
+            }
+            if is_key_pressed(DEV_NEXT_LEVEL_KEY) {
+                jump_to = Some(step_level(world.current_level_idx, level_count, true));
+            }
+        }
+        if let Some(idx) = jump_to {
+            if world.lives == 0 {
+                world.lives = world.config.gameplay.initial_lives;
+            }
+            world.load_level(idx, levels);
+            session.source = PlaySource::Campaign;
+            *screen = AppScreen::InGame;
+        }
+        if *screen == AppScreen::InGame {
+            let menu_shown = menu_is_visible(*screen, world.status);
+            if dev_powerup_pressed(&DEV_POWERUP_PREV_KEYS, menu_shown) {
+                dev_state.cycle_powerup(false);
+            }
+            if dev_powerup_pressed(&DEV_POWERUP_NEXT_KEYS, menu_shown) {
+                dev_state.cycle_powerup(true);
+            }
+            if is_key_pressed(DEV_APPLY_KEY) {
+                // Same path as a caught capsule: apply, then raise the pickup event.
+                let kind = dev_state.selected_kind();
+                world.apply_powerup(kind);
+                events.push(GameEvent::PowerUpCollected {
+                    kind,
+                    x: world.paddle_x,
+                    y: world.config.arena.paddle_y,
+                });
+            }
+            if is_key_pressed(DEV_DROP_KEY) && world.capsules.len() < MAX_CAPSULES {
+                let (min_cx, max_cx) = world.capsule_x_bounds();
+                world.capsules.push(PowerUpCapsule {
+                    x: world.paddle_x.clamp(min_cx, max_cx),
+                    y: world.config.arena.paddle_y - DEV_DROP_OFFSET_Y,
+                    radius: world.config.gameplay.powerup_radius,
+                    kind: dev_state.selected_kind(),
+                });
+            }
+            if is_key_pressed(DEV_INVULNERABLE_KEY) {
+                dev_state.invulnerable = !dev_state.invulnerable;
+            }
+            if is_key_pressed(DEV_CLEAR_KEY) {
+                world.bricks.clear();
+                world.boss = None;
+            }
+        }
+    }
+    DevKeys {
+        enter_consumed: dev_enter_consumed,
+        esc_consumed: dev_esc_consumed,
+    }
+}
+
+/// False for the Up / Down keys while a menu is shown: they move the menu focus there, they do not
+/// select a developer power-up.
+fn dev_key_cycles_powerup(key: KeyCode, menu_shown: bool) -> bool {
+    !(menu_shown && matches!(key, KeyCode::Up | KeyCode::Down))
+}
+
+/// True when any of `keys` was pressed this frame and may cycle the developer power-up.
+fn dev_powerup_pressed(keys: &[KeyCode], menu_shown: bool) -> bool {
+    keys.iter()
+        .any(|&key| dev_key_cycles_powerup(key, menu_shown) && is_key_pressed(key))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -210,5 +356,16 @@ mod tests {
         (hs, unlocked) = (900, 9);
         guard.sync(true, &mut hs, &mut unlocked);
         assert_eq!((hs, unlocked), (150, 4));
+    }
+
+    #[test]
+    fn up_and_down_cycle_the_dev_powerup_only_when_no_menu_is_shown() {
+        for key in [KeyCode::Up, KeyCode::Down] {
+            assert!(dev_key_cycles_powerup(key, false));
+            assert!(!dev_key_cycles_powerup(key, true));
+        }
+        for key in [KeyCode::LeftBracket, KeyCode::RightBracket] {
+            assert!(dev_key_cycles_powerup(key, true));
+        }
     }
 }

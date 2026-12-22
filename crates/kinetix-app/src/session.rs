@@ -50,7 +50,14 @@ impl Session {
 /// Enters the level editor: the board edited from here on belongs to an editor test, whatever
 /// was being played before, so it can never reach the campaign progress. Fresh paddle and ball.
 /// A fine grid cannot be edited: entering from one starts from an empty coarse board.
+/// Coming back from a test play restores the board as it was drawn, not as the play left it.
 pub(crate) fn enter_editor(session: &mut Session, world: &mut GameWorld) {
+    if session.source == PlaySource::EditorTest {
+        if let Some(code) = session.editor_snapshot.take() {
+            // A snapshot with nothing to destroy does not import: the board stays as it is.
+            let _ = world.import_level_code(&code);
+        }
+    }
     session.source = PlaySource::EditorTest;
     session.editor_snapshot = None;
     if world.is_fine_board() {
@@ -69,12 +76,22 @@ pub(crate) fn resume_play_from_title(session: &mut Session, world: &GameWorld) {
     }
 }
 
-/// Starts a test play of the editor board: the board is remembered so a restart replays it.
-pub(crate) fn start_editor_test(session: &mut Session, world: &mut GameWorld) {
+/// Starts a test play of the editor board: the board is remembered so a restart replays it, and
+/// loaded afresh so nothing of an earlier run is left. A board with nothing to destroy is
+/// refused and nothing changes.
+pub(crate) fn start_editor_test(
+    session: &mut Session,
+    world: &mut GameWorld,
+) -> Result<(), LevelCodeError> {
+    let code = world.export_level_code();
+    world.import_level_code(&code)?;
+    world.lives = world.config.gameplay.initial_lives;
+    world.score = 0;
+    world.combo = 0;
+    world.last_powerup_timer = 0.0;
     session.source = PlaySource::EditorTest;
-    session.editor_snapshot = Some(world.export_level_code());
-    world.reset_paddle_and_ball();
-    world.status = SessionStatus::Playing;
+    session.editor_snapshot = Some(code);
+    Ok(())
 }
 
 /// Starts a fresh run from the title menu: the only transition that ends a developer taint,
@@ -226,37 +243,54 @@ pub(crate) fn advance_after_victory(
     campaign: &[LevelDef],
     satisfaction: &[LevelDef],
 ) -> VictoryOutcome {
-    match session.source {
-        PlaySource::Campaign if world.is_campaign_board() => {
+    let outcome = victory_outcome(session.source, world, campaign.len(), satisfaction.len());
+    if outcome == VictoryOutcome::NextLevel {
+        if session.source == PlaySource::Satisfaction {
+            world.load_pack_level(
+                world.current_level_idx + 1,
+                satisfaction,
+                PlaySource::Satisfaction.pack_rules(),
+            );
+        } else {
             next_sector(world, dev, campaign, PlaySource::Campaign);
-            VictoryOutcome::NextLevel
         }
-        PlaySource::Campaign | PlaySource::EditorTest => VictoryOutcome::ToEditor,
-        PlaySource::Satisfaction => {
-            let next = world.current_level_idx + 1;
-            if next < satisfaction.len() {
-                world.load_pack_level(next, satisfaction, PlaySource::Satisfaction.pack_rules());
+    }
+    outcome
+}
+
+/// Where acknowledging a victory on the current board leads. Winning the last campaign sector
+/// leads back to the chapters page.
+pub(crate) fn victory_outcome(
+    source: PlaySource,
+    world: &GameWorld,
+    campaign_len: usize,
+    satisfaction_len: usize,
+) -> VictoryOutcome {
+    let has_next = |len: usize| world.current_level_idx + 1 < len;
+    match source {
+        PlaySource::Campaign if world.is_campaign_board() => {
+            if has_next(campaign_len) {
                 VictoryOutcome::NextLevel
             } else {
-                VictoryOutcome::ToTitle(PageId::Satisfaction)
+                VictoryOutcome::ToTitle(PageId::Chapters)
             }
         }
+        PlaySource::Campaign | PlaySource::EditorTest => VictoryOutcome::ToEditor,
+        PlaySource::Satisfaction if has_next(satisfaction_len) => VictoryOutcome::NextLevel,
+        PlaySource::Satisfaction => VictoryOutcome::ToTitle(PageId::Satisfaction),
         PlaySource::Library(_) => VictoryOutcome::ToTitle(PageId::Library),
     }
 }
 
 /// True when a victory on the current board goes on to another board (no title or editor
-/// screen in between): the campaign sector list, or the satisfaction pack before its last level.
+/// screen in between).
 pub(crate) fn victory_continues(
     source: PlaySource,
     world: &GameWorld,
+    campaign_len: usize,
     satisfaction_len: usize,
 ) -> bool {
-    match source {
-        PlaySource::Campaign => world.is_campaign_board(),
-        PlaySource::Satisfaction => world.current_level_idx + 1 < satisfaction_len,
-        PlaySource::Library(_) | PlaySource::EditorTest => false,
-    }
+    victory_outcome(source, world, campaign_len, satisfaction_len) == VictoryOutcome::NextLevel
 }
 
 /// Number and name shown by the HUD for the board being played. A test play from the editor shows
@@ -294,7 +328,7 @@ pub(crate) enum LibraryOutcome {
     InvalidBoard(LevelCodeError),
     Deleted,
     Missing,
-    /// The change was made in memory but the storage refused it.
+    /// The storage refused the change, or could not be read before it.
     SaveFailed,
 }
 
@@ -353,18 +387,23 @@ pub(crate) fn save_board_to_library(
     }
 }
 
-/// Deletes library entry `id`, then writes the library through `persist`.
+/// Deletes library entry `id`, then writes the library through `persist`. A refused write puts
+/// the entry back, so that the list keeps matching the storage.
 pub(crate) fn delete_library_level(
     library: &mut Library,
     id: u32,
     persist: impl FnOnce(&Library) -> Result<(), SaveError>,
 ) -> LibraryOutcome {
+    let before = library.entries.clone();
     if !library.delete(id) {
         return LibraryOutcome::Missing;
     }
     match persist(library) {
         Ok(()) => LibraryOutcome::Deleted,
-        Err(_) => LibraryOutcome::SaveFailed,
+        Err(_) => {
+            library.entries = before;
+            LibraryOutcome::SaveFailed
+        }
     }
 }
 
@@ -1313,6 +1352,22 @@ mod tests {
     }
 
     #[test]
+    fn a_delete_that_cannot_be_saved_keeps_the_entry_in_place() {
+        let (world, _) = dev_test_world();
+        let mut library = Library::default();
+        for name in ["A", "B", "C"] {
+            library
+                .add(name.to_owned(), world.export_level_code())
+                .expect("room");
+        }
+        let stored = library.clone();
+        let id = library.entries[1].id;
+        let outcome = delete_library_level(&mut library, id, |_| Err(SaveError::Failed));
+        assert_eq!(outcome, LibraryOutcome::SaveFailed);
+        assert_eq!(library, stored, "the list still matches the storage");
+    }
+
+    #[test]
     fn default_names_keep_only_printable_characters() {
         assert_eq!(default_library_name("LEVEL {n}", 12), "LEVEL 12");
         assert_eq!(default_library_name("NIVEAU {n}", 3), "NIVEAU 3");
@@ -1337,7 +1392,7 @@ mod tests {
         enter_editor(&mut session, &mut world);
         assert_eq!(session.source, PlaySource::EditorTest);
         world.import_level_code(&code).expect("valid code");
-        start_editor_test(&mut session, &mut world);
+        start_editor_test(&mut session, &mut world).expect("playable board");
         world.high_score = 5_000;
         win_current_level(&mut world);
         sync_progress(&mut guard, &dev, &mut world, session.source);
@@ -1388,7 +1443,7 @@ mod tests {
         let mut session = Session::campaign();
         world.load_pack_level(2, &satisfaction, PlaySource::Satisfaction.pack_rules());
         let snapshot_bricks = world.bricks.len();
-        start_editor_test(&mut session, &mut world);
+        start_editor_test(&mut session, &mut world).expect("playable board");
         assert!(session.editor_snapshot.is_some());
         world.bricks.truncate(1);
         world.score = 400;
@@ -1417,7 +1472,7 @@ mod tests {
         let mut session = Session::campaign();
         world.load_pack_level(1, &satisfaction, PlaySource::Satisfaction.pack_rules());
         let snapshot_bricks = world.bricks.len();
-        start_editor_test(&mut session, &mut world);
+        start_editor_test(&mut session, &mut world).expect("playable board");
         world.bricks.truncate(1);
         world.status = SessionStatus::Paused;
         let outcome = apply_session_pause_action(
@@ -1496,7 +1551,8 @@ mod tests {
                         .import_level_code(&world.export_level_code())
                         .expect("valid code"),
                 }
-                let expected = victory_continues(source, &world, satisfaction.len());
+                let expected =
+                    victory_continues(source, &world, campaign.levels.len(), satisfaction.len());
                 let session = Session {
                     source,
                     editor_snapshot: None,
@@ -1592,7 +1648,7 @@ mod tests {
         let mut dev = DevState::default();
         let mut session = Session::campaign();
         world.load_pack_level(0, &satisfaction, PlaySource::Satisfaction.pack_rules());
-        start_editor_test(&mut session, &mut world);
+        start_editor_test(&mut session, &mut world).expect("playable board");
         let old_bricks = world.bricks.len();
 
         enter_editor(&mut session, &mut world);
@@ -1645,6 +1701,87 @@ mod tests {
         );
         assert_eq!(outcome, PauseOutcome::ToEditor);
         assert_eq!(world.status, SessionStatus::Paused);
+    }
+
+    #[test]
+    fn coming_back_from_a_test_play_shows_the_board_as_drawn() {
+        let (mut world, pack) = dev_test_world();
+        let mut session = Session::campaign();
+        start_run_from_title(
+            &mut world,
+            &mut DevState::default(),
+            &pack.levels,
+            0,
+            PlaySource::Campaign,
+        );
+        enter_editor(&mut session, &mut world);
+        start_editor_test(&mut session, &mut world).expect("playable board");
+        let drawn = world.export_level_code();
+        world.bricks.truncate(1);
+        enter_editor(&mut session, &mut world);
+        assert_eq!(world.export_level_code(), drawn);
+        assert!(session.editor_snapshot.is_none());
+    }
+
+    #[test]
+    fn a_test_play_starts_from_a_clean_run() {
+        let (mut world, pack) = dev_test_world();
+        let mut session = Session::campaign();
+        start_run_from_title(
+            &mut world,
+            &mut DevState::default(),
+            &pack.levels,
+            0,
+            PlaySource::Campaign,
+        );
+        world.lives = 1;
+        world.score = 900;
+        world.level_elapsed = 40.0;
+        world.status = SessionStatus::GameOver;
+        start_editor_test(&mut session, &mut world).expect("playable board");
+        assert_eq!(world.lives, world.config.gameplay.initial_lives);
+        assert_eq!(world.score, 0);
+        assert!(world.level_elapsed.abs() < f32::EPSILON);
+        assert!(world.boss.is_none() && world.capsules.is_empty() && world.lasers.is_empty());
+        assert_eq!(world.status, SessionStatus::Playing);
+    }
+
+    #[test]
+    fn a_board_with_nothing_to_destroy_cannot_be_test_played() {
+        let (mut world, _) = dev_test_world();
+        let mut session = Session::campaign();
+        enter_editor(&mut session, &mut world);
+        world.clear_bricks();
+        world.score = 900;
+        assert_eq!(
+            start_editor_test(&mut session, &mut world),
+            Err(LevelCodeError::NoDestructibleBricks)
+        );
+        assert!(session.editor_snapshot.is_none());
+        assert_eq!(world.score, 900);
+    }
+
+    #[test]
+    fn winning_the_last_campaign_sector_opens_the_chapters_page() {
+        let (mut world, campaign) = dev_test_world();
+        let last = campaign.levels.len() - 1;
+        let mut dev = DevState::default();
+        start_run_from_title(
+            &mut world,
+            &mut dev,
+            &campaign.levels,
+            last,
+            PlaySource::Campaign,
+        );
+        let outcome = advance_after_victory(
+            &Session::campaign(),
+            &mut world,
+            &mut dev,
+            &campaign.levels,
+            &coarse_satisfaction(),
+        );
+        assert_eq!(outcome, VictoryOutcome::ToTitle(PageId::Chapters));
+        assert_eq!(world.current_level_idx, last, "sector 1 is not loaded");
     }
 
     #[test]

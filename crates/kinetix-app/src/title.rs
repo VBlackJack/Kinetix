@@ -108,6 +108,7 @@ pub(crate) struct MenuModelSource<'a> {
     pub(crate) satisfaction_names: &'a [String],
     pub(crate) library: &'a Library,
     pub(crate) quit_supported: bool,
+    pub(crate) editor_available: bool,
     pub(crate) language: Language,
     pub(crate) renderer_name: String,
     pub(crate) sfx_on: bool,
@@ -189,6 +190,7 @@ pub(crate) fn build_menu_model(source: &MenuModelSource) -> MenuModel {
             .collect(),
         library_max: MAX_LIBRARY_LEVELS,
         quit_supported: source.quit_supported,
+        editor_available: source.editor_available,
         language: source.language,
         renderer_name: source.renderer_name.clone(),
         sfx_on: source.sfx_on,
@@ -220,6 +222,7 @@ pub(crate) struct MenuModelKey {
     pub(crate) library_len: usize,
     pub(crate) library_next_id: u32,
     pub(crate) high_score: u64,
+    pub(crate) editor_available: bool,
 }
 
 /// The last built menu model and the key it was built for.
@@ -263,8 +266,8 @@ pub(crate) struct PointerFrame {
     pub(crate) released: bool,
 }
 
-/// Merges the mouse and the touches into one pointer. The first touch, when there is one, is the
-/// pointer: `Started` is a press, `Ended` a release at its position and `Cancelled` a release
+/// Merges the mouse and the touches into one pointer. The pointer is the first touch that
+/// starts or ends this frame, else the first touch: `Started` is a press, `Ended` a release at its position and `Cancelled` a release
 /// without a position. Touch positions are physical pixels and are scaled by `1 / dpi_scale`
 /// like the mouse position.
 pub(crate) fn pointer_frame(
@@ -274,7 +277,10 @@ pub(crate) fn pointer_frame(
     touches: &[Touch],
     dpi_scale: f32,
 ) -> PointerFrame {
-    let Some(touch) = touches.first() else {
+    let changing = touches
+        .iter()
+        .find(|t| matches!(t.phase, TouchPhase::Started | TouchPhase::Ended));
+    let Some(touch) = changing.or_else(|| touches.first()) else {
         return PointerFrame {
             position: Some(mouse),
             pressed: mouse_pressed,
@@ -306,6 +312,28 @@ pub(crate) fn pointer_frame(
     }
 }
 
+/// Accumulates wheel travel so that a trackpad does not turn a page on every small step.
+#[derive(Debug, Default)]
+pub(crate) struct WheelPager {
+    travel: f32,
+}
+
+impl WheelPager {
+    /// Adds the travel of this frame; returns 1.0 or -1.0 when it turns one page, else 0.0.
+    pub(crate) fn feed(&mut self, delta: f32) -> f32 {
+        if delta * self.travel < 0.0 {
+            self.travel = 0.0;
+        }
+        self.travel += delta;
+        if self.travel.abs() < WHEEL_PAGE_THRESHOLD {
+            return 0.0;
+        }
+        let step = self.travel.signum();
+        self.travel = 0.0;
+        step
+    }
+}
+
 /// Page keys implied by a mouse wheel movement of the frame: wheel up shows the previous list
 /// page, wheel down the next one. Returns `(page_up, page_down)`.
 pub(crate) fn wheel_paging(wheel_y: f32) -> (bool, bool) {
@@ -317,11 +345,12 @@ pub(crate) fn wheel_paging(wheel_y: f32) -> (bool, bool) {
 /// sector entry consumed them this frame.
 pub(crate) fn read_menu_input(
     pointer: PointerFrame,
+    wheel_step: f32,
     to_arena: impl Fn(f32, f32) -> (f32, f32),
     dev_enter_consumed: bool,
     dev_esc_consumed: bool,
 ) -> MenuInput {
-    let (wheel_up, wheel_down) = wheel_paging(mouse_wheel().1);
+    let (wheel_up, wheel_down) = wheel_paging(wheel_step);
     let input = MenuInput {
         pointer: pointer.position.map(|(x, y)| to_arena(x, y)),
         pointer_pressed: pointer.pressed,
@@ -407,6 +436,25 @@ mod tests {
         assert_eq!(wheel_paging(0.0), (false, false));
         assert_eq!(wheel_paging(1.0), (true, false));
         assert_eq!(wheel_paging(-2.5), (false, true));
+    }
+
+    #[test]
+    fn small_wheel_steps_add_up_to_one_page() {
+        let step = WHEEL_PAGE_THRESHOLD / 4.0;
+        let mut pager = WheelPager::default();
+        for _ in 0..3 {
+            assert_eq!(pager.feed(-step), 0.0);
+        }
+        assert_eq!(pager.feed(-step), -1.0);
+        assert_eq!(pager.feed(-step), 0.0, "the travel starts over");
+        // A change of direction drops what was accumulated the other way.
+        assert_eq!(pager.feed(step * 3.0), 0.0);
+        assert_eq!(pager.feed(step), 1.0);
+        assert_eq!(
+            pager.feed(WHEEL_PAGE_THRESHOLD * 3.0),
+            1.0,
+            "one page a frame"
+        );
     }
 
     #[test]
@@ -504,6 +552,7 @@ mod tests {
             satisfaction_names: &names,
             library,
             quit_supported: true,
+            editor_available: true,
             language: Language::Fr,
             renderer_name: "R".to_owned(),
             sfx_on: false,
@@ -587,6 +636,7 @@ mod tests {
             library_len: 0,
             library_next_id: 1,
             high_score: 0,
+            editor_available: true,
         };
         let mut cache = MenuModelCache::new();
         assert!(cache.current().worlds.is_empty());
@@ -677,6 +727,18 @@ mod tests {
         let frame = pointer_frame((0.0, 0.0), false, false, &touches, 1.0);
         assert_eq!(frame.position, Some((10.0, 10.0)));
         assert!(frame.pressed && !frame.released);
+    }
+
+    #[test]
+    fn a_resting_finger_does_not_hide_the_tap_of_another() {
+        for phase in [TouchPhase::Started, TouchPhase::Ended] {
+            let touches = [
+                touch(TouchPhase::Stationary, 10.0, 10.0),
+                touch(phase, 99.0, 99.0),
+            ];
+            let frame = pointer_frame((0.0, 0.0), false, false, &touches, 1.0);
+            assert_eq!(frame.position, Some((99.0, 99.0)));
+        }
     }
 
     #[test]

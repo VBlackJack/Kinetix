@@ -4,6 +4,35 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- Loading bar on the web page, and a readable error screen with a retry button when the game cannot start.
+- Sounds for a lost life, a cleared sector and a game over.
+- Level codes can be imported and exported through the clipboard on native builds.
+- Page icon, description and web app manifest.
+- Smoke test that starts the real web bundle in headless Chrome, and a Linux CI job.
+
+### Changed
+- `R` asks for a second press before it restarts a run in progress.
+- Victory and game over screens stay up for at least half a second.
+- Winning the last campaign sector leads back to the chapters page.
+- `F4` no longer ends a campaign run in progress.
+- On the web, the high score and the unlocked sector only go up: a second tab cannot lower them.
+- `main.rs` is split into rendering, effects, hotkeys, editor input and resume modules.
+
+### Fixed
+- Testing a level from the editor damaged the drawn board.
+- Two tabs or windows could erase each other's saved levels.
+- On touch screens the paddle could stop answering after a pause.
+- The paddle jumped to the pointer when a run was resumed.
+- Clearing a board on the tick the last ball leaves now counts as a win.
+- The combo no longer carries over from one board to the next.
+- Paste did not work in the level import field.
+- Sound kept playing when the page was hidden.
+- The game could sit under the notch or the home indicator of a phone.
+- Trackpad scrolling turned several menu pages at once.
+
 ## [0.1.0] - 2026-11-10
 
 First public release.

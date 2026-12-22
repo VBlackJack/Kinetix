@@ -564,6 +564,8 @@ pub struct GameWorld {
     pub shield_hits: u8,
     pub vortex_active: bool,
     pub vortex_energy: f32,
+    /// Seconds played on the current board, restarting at zero on every load. It does not advance
+    /// while every ball is held on the paddle (before a launch, or caught by the magnet).
     pub level_elapsed: f32,
     pub sudden_death_timer: f32,
     pub laser_cooldown: f32,
@@ -585,6 +587,9 @@ pub struct GameWorld {
     fine_cell: Option<CellSize>,
     level_count: usize,
     pub lives: u32,
+    /// Ball losses that cost a life on the current board. Extra lives do not lower it; every
+    /// board load starts it again at zero.
+    pub lives_lost_this_level: u32,
     pub combo: u32,
     pub combo_timer: f32,
     pub current_level_idx: usize,
@@ -623,6 +628,7 @@ impl GameWorld {
             fine_cell: None,
             level_count: levels.len(),
             lives: config.gameplay.initial_lives,
+            lives_lost_this_level: 0,
             combo: 0,
             combo_timer: 0.0,
             current_level_idx: 0,
@@ -697,6 +703,14 @@ impl GameWorld {
         self.campaign_board = false;
         self.sudden_death_enabled = true;
         self.fine_cell = None;
+        self.reset_level_counters();
+    }
+
+    /// Forgets what only describes the run on the previous board. The score is cumulative.
+    fn reset_level_counters(&mut self) {
+        self.lives_lost_this_level = 0;
+        self.combo = 0;
+        self.combo_timer = 0.0;
     }
 
     pub fn load_from_rows(&mut self, rows: &[String], has_boss: bool, world_tier: usize) {
@@ -723,6 +737,7 @@ impl GameWorld {
         self.powerup_spawn_cooldown = 0.0;
         self.shield_hits = 0;
         self.status = SessionStatus::Playing;
+        self.reset_level_counters();
 
         if has_boss {
             let tier_mult = world_tier.max(1) as u32;
@@ -1023,25 +1038,29 @@ impl GameWorld {
 
         self.balls
             .retain(|b| b.y - b.radius <= self.config.arena.height + OUT_OF_ARENA_MARGIN);
-        if self.balls.is_empty() {
-            self.lives = self.lives.saturating_sub(1);
-            self.combo = 0;
-            if self.lives == 0 {
-                self.status = SessionStatus::GameOver;
-            } else {
-                self.reset_paddle_and_ball();
-            }
-            return;
-        }
-
         let bricks_done = !self.bricks.iter().any(|b| b.is_destructible());
         let boss_done = self.boss.is_none();
+        // Victory comes first: clearing the board as the last ball leaves is a win, not a loss.
         if bricks_done && boss_done {
             self.status = SessionStatus::Victory;
             if self.campaign_board {
                 let last_level = self.level_count.saturating_sub(1);
                 let unlocked = (self.current_level_idx + 1).min(last_level);
                 self.max_unlocked_level = self.max_unlocked_level.max(unlocked);
+            }
+            return;
+        }
+
+        if self.balls.is_empty() {
+            if self.lives > 0 {
+                self.lives_lost_this_level += 1;
+            }
+            self.lives = self.lives.saturating_sub(1);
+            self.combo = 0;
+            if self.lives == 0 {
+                self.status = SessionStatus::GameOver;
+            } else {
+                self.reset_paddle_and_ball();
             }
         }
     }

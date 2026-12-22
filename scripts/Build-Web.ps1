@@ -28,7 +28,12 @@ $ImportPrefix = "kinetix_"
 $ServePort = 8080
 $WasmSectionImport = 2
 $BuildPlaceholder = "__KINETIX_BUILD__"
-$BuildPlaceholderExpected = 2
+$BuildPlaceholderExpected = 5
+# Static files copied from web/ next to the generated ones.
+$StaticFiles = @("icon.svg", "manifest.webmanifest")
+# Optional images the game loads at run time: assets/art/*.png is published as dist/art/.
+$ArtSource = "assets/art"
+$ArtTarget = "art"
 $BuildIdLength = 12
 
 function Get-Leb128 {
@@ -141,6 +146,37 @@ function Test-KinetixImportGuard {
     }
 }
 
+function Test-StaticFileSyntax {
+    # The manifest must be JSON, the icon XML, and every file the manifest names must exist.
+    param([Parameter(Mandatory)][string]$Directory)
+
+    $manifestPath = Join-Path $Directory "manifest.webmanifest"
+    $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
+    foreach ($icon in $manifest.icons) {
+        if (-not (Test-Path -LiteralPath (Join-Path $Directory $icon.src))) {
+            throw "Static file guard: $manifestPath names a missing icon '$($icon.src)'"
+        }
+    }
+    foreach ($svg in Get-ChildItem -LiteralPath $Directory -Filter "*.svg") {
+        [void][xml](Get-Content -LiteralPath $svg.FullName -Raw)
+    }
+    Write-Host "Static file guard: manifest and icon parsed cleanly"
+}
+
+function Get-BuildId {
+    # One id over every published file except index.html, so any change busts the cache.
+    param([Parameter(Mandatory)][string[]]$Paths)
+
+    $hashes = ($Paths | ForEach-Object { (Get-FileHash -LiteralPath $_ -Algorithm SHA256).Hash }) -join ""
+    $sha = [System.Security.Cryptography.SHA256]::Create()
+    try {
+        $digest = $sha.ComputeHash([System.Text.Encoding]::ASCII.GetBytes($hashes))
+    } finally {
+        $sha.Dispose()
+    }
+    return [System.BitConverter]::ToString($digest).Replace("-", "").Substring(0, $BuildIdLength)
+}
+
 function Get-MiniquadGlJs {
     # Locates miniquad's gl.js through cargo metadata so it matches Cargo.lock.
     $json = cargo metadata --format-version 1 --locked
@@ -167,17 +203,32 @@ if ($SkipBuild) {
     if ($LASTEXITCODE -ne 0) { throw "cargo build failed (exit $LASTEXITCODE)" }
 }
 
-Write-Host "[2/3] Checking wasm imports and JS syntax in web/index.html..." -ForegroundColor Cyan
+Write-Host "[2/3] Checking wasm imports, JS syntax and static files in web/..." -ForegroundColor Cyan
 Test-KinetixImportGuard -WasmPath $WasmPath -HtmlPath "web\index.html"
 Test-HtmlInlineJsSyntax -HtmlPath "web\index.html"
+Test-StaticFileSyntax -Directory "web"
 
 $DistDir = Join-Path $PWD "dist"
 New-Item -ItemType Directory -Path $DistDir -Force | Out-Null
 Copy-Item (Get-MiniquadGlJs) -Destination (Join-Path $DistDir "gl.js") -Force
 Copy-Item $WasmPath -Destination (Join-Path $DistDir "$AppPackage.wasm") -Force
+foreach ($name in $StaticFiles) {
+    Copy-Item (Join-Path "web" $name) -Destination (Join-Path $DistDir $name) -Force
+}
+$ArtDir = Join-Path $DistDir $ArtTarget
+if (Test-Path -LiteralPath $ArtDir) { Remove-Item -LiteralPath $ArtDir -Recurse -Force }
+$ArtFiles = @()
+if (Test-Path -LiteralPath $ArtSource) {
+    New-Item -ItemType Directory -Path $ArtDir -Force | Out-Null
+    $ArtFiles = @(Get-ChildItem -LiteralPath $ArtSource -Filter "*.png" -File | Sort-Object Name |
+        ForEach-Object { Copy-Item $_.FullName -Destination $ArtDir -PassThru } |
+        ForEach-Object { $_.FullName })
+    Write-Host "Copied $($ArtFiles.Count) image(s) into dist/$ArtTarget/"
+}
 
-# Cache busting: stamp the dist copy of index.html with a hash of the wasm (source stays untouched).
-$BuildId = (Get-FileHash -LiteralPath (Join-Path $DistDir "$AppPackage.wasm") -Algorithm SHA256).Hash.Substring(0, $BuildIdLength)
+# Cache busting: stamp the dist copy of index.html with the build id (source stays untouched).
+$Published = @("gl.js", "$AppPackage.wasm") + $StaticFiles | ForEach-Object { Join-Path $DistDir $_ }
+$BuildId = Get-BuildId -Paths (@($Published) + $ArtFiles)
 $HtmlText = [System.IO.File]::ReadAllText((Join-Path $PWD "web\index.html"))
 $PlaceholderCount = ([regex]::Matches($HtmlText, [regex]::Escape($BuildPlaceholder))).Count
 if ($PlaceholderCount -ne $BuildPlaceholderExpected) {
@@ -186,7 +237,7 @@ if ($PlaceholderCount -ne $BuildPlaceholderExpected) {
 [System.IO.File]::WriteAllText((Join-Path $DistDir "index.html"), $HtmlText.Replace($BuildPlaceholder, $BuildId), [System.Text.UTF8Encoding]::new($false))
 Write-Host "Cache-busting build id: $BuildId"
 
-Write-Host "[3/3] Web bundle ready in dist/ (index.html + gl.js + $AppPackage.wasm)" -ForegroundColor Green
+Write-Host "[3/3] Web bundle ready in dist/" -ForegroundColor Green
 
 if ($Serve) {
     Write-Host "Serving on http://localhost:$ServePort ..." -ForegroundColor Yellow
