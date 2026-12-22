@@ -144,6 +144,22 @@ pub struct BoardReport {
     pub streak: Option<u32>,
 }
 
+/// [`report_board`] once the daily state knows what day it is now. A page left open over
+/// midnight, or a run finished days after it started, would otherwise take the days another tab
+/// has stored since for future ones, and drop them when they are merged.
+pub fn report_board_on(
+    today: u32,
+    end: BoardEnd,
+    ledger: Ledger,
+    run: &RunResult,
+    unlocked: usize,
+    records: &mut Records,
+    daily: &mut DailyState,
+) -> BoardReport {
+    daily.reconcile(today);
+    report_board(end, ledger, run, unlocked, records, daily)
+}
+
 /// Registers a finished board in the ledger it belongs to and describes it. A lost board is
 /// described and never registered. `unlocked` is the unlock index from before the board was won,
 /// so that a first clear counts as a new medal.
@@ -374,5 +390,42 @@ mod tests {
         );
         assert_eq!(lost.streak, None);
         assert_eq!(daily.last_cleared_day(), Some(10));
+    }
+
+    #[test]
+    fn a_run_finished_days_later_keeps_the_streak_another_tab_stored() {
+        const DAY: u32 = 20_800;
+        const BEFORE: u32 = 10;
+        let cleared = run(40.0, 900, 0);
+        let mut stored = DailyState::default();
+        for day in DAY - BEFORE..DAY {
+            stored.register(day, &cleared);
+        }
+        // Two midnights, then several: the page stays open and its run is of the first day.
+        for midnights in [2, 6] {
+            let today = DAY + midnights;
+            let mut paused = stored;
+            paused.reconcile(DAY);
+            let mut other_tab = stored;
+            for day in DAY..=today {
+                other_tab.reconcile(day);
+                other_tab.register(day, &cleared);
+            }
+            let report = report_board_on(
+                today,
+                BoardEnd::Won,
+                Ledger::Daily(DAY),
+                &cleared,
+                0,
+                &mut Records::default(),
+                &mut paused,
+            );
+            assert!(report.streak.is_some());
+            // What saving does: the stored document is merged into the one of the page.
+            paused.merge(&other_tab);
+            assert_eq!(paused.current_streak(today), BEFORE + midnights + 1);
+            assert_eq!(paused.last_cleared_day(), Some(today));
+            assert!(paused.results(today).is_some(), "{midnights}");
+        }
     }
 }

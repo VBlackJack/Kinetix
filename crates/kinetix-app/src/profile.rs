@@ -32,7 +32,9 @@ use kinetix_app::daily::{self, DailyState};
 use kinetix_app::prefs::{next_renderer, volume_or_max, Prefs};
 use kinetix_app::records::Records;
 use kinetix_app::run_record::Cached;
-use kinetix_app::run_record::{ledger, report_board, BoardEnd, BoardReport, BoardTracker, Ledger};
+use kinetix_app::run_record::{
+    ledger, report_board_on, BoardEnd, BoardReport, BoardTracker, Ledger,
+};
 use kinetix_app::storage::SaveError;
 use kinetix_app::trails::{TrailCatalog, TrailDef, TrailSelection};
 use kinetix_core::config::{LevelDef, ThemeDef};
@@ -65,6 +67,11 @@ pub(crate) struct Profile {
     warned: bool,
 }
 
+/// The day number of the real clock, read each time: a page may stay open for days.
+fn today() -> u32 {
+    daily::day_number(miniquad::date::now() as u64)
+}
+
 impl Profile {
     /// Loads the stored results once, at start-up, and applies the stored choices to `sfx`.
     /// `saved_theme` is the renderer saved by the older settings.
@@ -93,7 +100,7 @@ impl Profile {
         }
         sfx.apply_volumes();
         let mut daily = DailyState::load().unwrap_or_default();
-        daily.reconcile(daily::day_number(miniquad::date::now() as u64));
+        daily.reconcile(today());
         Self {
             trails: TrailCatalog::builtin(),
             trail: TrailSelection::load().unwrap_or_default(),
@@ -298,7 +305,8 @@ impl Profile {
         let medals_before = self.medal_total(sectors, unlocked);
         let achieved_before = self.achievements(unlocked, levels);
         self.revision += 1;
-        let report = report_board(
+        let report = report_board_on(
+            today(),
             end,
             ledger,
             &run,
