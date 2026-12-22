@@ -25,7 +25,8 @@ use super::shapes;
 use super::state::Menu;
 use super::widgets::{
     fit_to_sizes, Align, ChapterCard, Content, Decor, MedalKind, PageId, PageLayout, Role,
-    SectorCard, TextItem, Tone, UiRect, Widget, PANEL_BORDER, PANEL_RADIUS, SIZE_HOME_TITLE,
+    SectorCard, TextItem, Tone, UiRect, Widget, MENU_FONT_SIZES, PANEL_BORDER, PANEL_RADIUS,
+    SIZE_HOME_TITLE,
 };
 use crate::daily::format_time;
 
@@ -54,9 +55,15 @@ const SHADOW_OFFSET: f32 = 2.0;
 const SHADOW_ALPHA: f32 = 0.65;
 const PILL_PAD_X: f32 = 24.0;
 const PILL_VALUE_GAP: f32 = 20.0;
+/// Height, in text sizes, from which a pill can hold its label and value on two lines,
+/// and where their baselines sit from the middle of the pill.
+const STACKED_MIN_SIZES: f32 = 2.2;
+const STACKED_LABEL_RISE: f32 = 0.15;
+const STACKED_VALUE_DROP: f32 = 0.95;
 /// Baseline offset below the vertical centre of a pill, as a fraction of the font size.
 const BASELINE_FACTOR: f32 = 0.35;
 const TEXT_SPACING: f32 = 1.0;
+const ELLIPSIS: &str = "...";
 const LINE_HEIGHT: f32 = 1.25;
 /// Card backing and pill outline.
 const CARD_COLOR: [u8; 4] = [16, 19, 40, 215];
@@ -198,6 +205,7 @@ struct FitSpec {
 /// Draws `text` shrunk (to a menu size) to fit `spec.limit`. Returns the drawn width.
 fn draw_fitted(font: &Font, text: &str, spec: FitSpec) -> f32 {
     let size = fit_to_sizes(|s| text_width(font, text, s), spec.preferred, spec.limit);
+    let text = &ellipsized(|t| text_width(font, t, size), text, spec.limit);
     let width = text_width(font, text, size);
     let left = match spec.align {
         Align::Left => spec.x,
@@ -220,6 +228,21 @@ fn draw_fitted(font: &Font, text: &str, spec: FitSpec) -> f32 {
     }
     draw_text_ex(text, left, spec.y, params(spec.color));
     width
+}
+
+/// `text`, cut and marked when even the smallest menu size is wider than `limit`.
+fn ellipsized(measure: impl Fn(&str) -> f32, text: &str, limit: f32) -> String {
+    if measure(text) <= limit {
+        return text.to_owned();
+    }
+    let mut kept = text.to_owned();
+    while kept.pop().is_some() {
+        let candidate = format!("{}{ELLIPSIS}", kept.trim_end());
+        if measure(&candidate) <= limit {
+            return candidate;
+        }
+    }
+    ELLIPSIS.to_owned()
 }
 
 /// Splits `text` into at most `lines` lines no wider than `limit` where its words allow it.
@@ -409,10 +432,32 @@ impl Painter<'_> {
             );
             return;
         };
+        let value = value.resolve(self.i18n);
+        let size = f32::from(widget.size);
+        let smallest = MENU_FONT_SIZES[0];
+        let wanted = text_width(self.font, &label, smallest)
+            + PILL_VALUE_GAP
+            + text_width(self.font, &value, smallest);
+        // A tall pill too narrow for both sets the value under its label.
+        if wanted > inner && h >= size * STACKED_MIN_SIZES {
+            for (text, drop, color) in [
+                (&label, -STACKED_LABEL_RISE, ink.main),
+                (&value, STACKED_VALUE_DROP, ink.value),
+            ] {
+                self.line(
+                    text,
+                    (x + pad, y + h * 0.5 + size * drop),
+                    (widget.size, inner, Align::Left),
+                    ink,
+                    color,
+                );
+            }
+            return;
+        }
         // The label keeps its natural width up to half the pill; the value gets the rest.
         let label_w = text_width(self.font, &label, widget.size).min(inner * 0.55);
         let value_w = self.line(
-            &value.resolve(self.i18n),
+            &value,
             (x + w - pad, baseline),
             (widget.size, inner - label_w - PILL_VALUE_GAP, Align::Right),
             ink,
@@ -854,6 +899,15 @@ mod tests {
         // Past the last line the words stay on it; the draw step shrinks it.
         assert_eq!(wrap(measure, "aaa bbb ccc", 3.0, 2), ["aaa", "bbb ccc"]);
         assert_eq!(wrap(measure, "a", 1.0, 3), ["a"]);
+    }
+
+    #[test]
+    fn a_name_too_long_for_its_room_is_cut() {
+        let measure = |s: &str| s.len() as f32;
+        assert_eq!(ellipsized(measure, "abc", 3.0), "abc");
+        assert_eq!(ellipsized(measure, "abcdefgh", 6.0), "abc...");
+        assert_eq!(ellipsized(measure, "ab cdefgh", 6.0), "ab...");
+        assert_eq!(ellipsized(measure, "abcdefgh", 1.0), "...");
     }
 
     #[test]

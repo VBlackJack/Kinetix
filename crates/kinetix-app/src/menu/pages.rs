@@ -59,6 +59,8 @@ const COMPACT_HEADER_MIN_H: f32 = 72.0;
 const COMPACT_FOOTER_MIN_H: f32 = 52.0;
 const COMPACT_TITLE_Y: f32 = 38.0;
 const COMPACT_SUBTITLE_Y: f32 = 66.0;
+/// Share of its size a wrapping subtitle moves down, to clear the title above it.
+const SUBTITLE_WRAP_DROP: f32 = 0.6;
 const COMPACT_BACK_W: f32 = 200.0;
 const COMPACT_PAGE_W: f32 = 150.0;
 /// Share of the width of the left column of a landscape Home page.
@@ -75,8 +77,9 @@ const OPTION_GAP: f32 = 14.0;
 const CHAPTER_H: f32 = 136.0;
 const SECTOR_H: f32 = 100.0;
 const ROW_H: f32 = 64.0;
-const ACHIEVEMENT_H: f32 = 84.0;
-const DELETE_W_DESKTOP: f32 = 220.0;
+const ACHIEVEMENT_H: f32 = 132.0;
+const LIBRARY_DESKTOP_ROW_H: f32 = 84.0;
+const DELETE_W_DESKTOP: f32 = 164.0;
 const DELETE_W_COMPACT: f32 = 140.0;
 const DELETE_GAP: f32 = 12.0;
 
@@ -277,7 +280,7 @@ fn header(layout: &mut PageLayout, space: &Space, title: Label, sub: Option<Labe
         space.header_w(),
     ));
     if let Some(sub) = sub {
-        layout.texts.push(text(
+        let mut item = text(
             sub,
             x,
             sub_y,
@@ -285,7 +288,13 @@ fn header(layout: &mut PageLayout, space: &Space, title: Label, sub: Option<Labe
             Align::Center,
             Tone::Primary,
             space.header_w(),
-        ));
+        );
+        // A narrow header wraps the sentence instead of cutting it.
+        if space.portrait() {
+            item.lines = 2;
+            item.y += f32::from(sub_size) * SUBTITLE_WRAP_DROP;
+        }
+        layout.texts.push(item);
     }
 }
 
@@ -462,8 +471,8 @@ fn home_desktop(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
 }
 
 fn home_landscape(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
-    const LOGO_H: f32 = 130.0;
-    const PRIMARY_H: f32 = 72.0;
+    const LOGO_H: f32 = 112.0;
+    const PRIMARY_H: f32 = 86.0;
     const ENTRY_H: f32 = 64.0;
     let gap = space.gap;
     let left_w = space.w * LANDSCAPE_LEFT_SHARE - MARGIN;
@@ -486,8 +495,8 @@ fn home_landscape(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
     logo(
         layout,
         MARGIN + left_w * 0.5,
-        top + 82.0,
-        top + 116.0,
+        top + 74.0,
+        top + 102.0,
         left_w,
     );
     let mut y = top + LOGO_H;
@@ -497,8 +506,18 @@ fn home_landscape(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
     }
     let area = UiRect::new(MARGIN, y, left_w, rows as f32 * (row_h + gap) - gap);
     let grid = Grid::new(space, area, entries.len(), 2, row_h);
+    let odd = entries.len() % 2 == 1;
     for (i, entry) in entries.into_iter().enumerate() {
-        push_entry(layout, grid.cell(i), entry);
+        let mut rect = grid.cell(i);
+        // An odd entry ends the first column; it takes the empty cell beside it too.
+        if odd && i + 1 == rows {
+            rect.w = area.w;
+        }
+        push_entry(layout, rect, entry);
+        // Half a column: a smaller size lets a label and its value stack.
+        if let Some(w) = layout.widgets.last_mut().filter(|w| w.value.is_some()) {
+            w.size = SIZE_SMALL;
+        }
     }
 
     let metrics = CardMetrics {
@@ -1266,7 +1285,12 @@ fn build_library(layout: &mut PageLayout, space: &Space, model: &MenuModel, list
     let item_rows = LIBRARY_PER_PAGE.div_ceil(cols);
     let area = narrowed_list(space);
     // One height for the "new level" button and the entries.
-    let lines = Grid::new(space, area, item_rows + new_rows, 1, ROW_H);
+    let max_h = if space.desktop() {
+        LIBRARY_DESKTOP_ROW_H
+    } else {
+        ROW_H
+    };
+    let lines = Grid::new(space, area, item_rows + new_rows, 1, max_h);
     let mut list = area;
     if model.editor_available {
         let button_w = if space.desktop() { BUTTON_W } else { area.w };
@@ -1296,7 +1320,7 @@ fn build_library(layout: &mut PageLayout, space: &Space, model: &MenuModel, list
     }
     let grid = Grid {
         row_h: lines.row_h,
-        ..Grid::new(space, list, LIBRARY_PER_PAGE, cols, ROW_H)
+        ..Grid::new(space, list, LIBRARY_PER_PAGE, cols, max_h)
     };
     layout.column_len = grid.rows;
     let delete_w = if space.desktop() {
@@ -1575,7 +1599,7 @@ fn build_achievements(layout: &mut PageLayout, space: &Space, model: &MenuModel)
         narrowed_list(space),
         model.achievements.len().max(1),
         space.columns(),
-        ACHIEVEMENT_H.max(if space.portrait() { 120.0 } else { 0.0 }),
+        ACHIEVEMENT_H,
     )
     .centred();
     for (i, row) in model.achievements.iter().enumerate() {
