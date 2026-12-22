@@ -117,7 +117,7 @@ const SUBTITLE_WRAP_DROP: f32 = 0.6;
 const COMPACT_BACK_W: f32 = 200.0;
 const COMPACT_PAGE_W: f32 = 150.0;
 /// Share of the width of the left column of a landscape Home page.
-const LANDSCAPE_LEFT_SHARE: f32 = 0.5;
+const LANDSCAPE_LEFT_SHARE: f32 = 0.55;
 /// The progress strip of a landscape Home sits low on the right, under the painted subject.
 const LANDSCAPE_STRIP_W: f32 = 460.0;
 const STRIP_BUTTON_W: f32 = 230.0;
@@ -1894,7 +1894,12 @@ mod tests {
         AchievementRow, ContinueInfo, DailyInfo, LibraryEntry, NextTrail, SectorRow, TrailInfo,
         WorldRow,
     };
-    use crate::menu::widgets::page_layout;
+    use crate::menu::render::wrap;
+    use crate::menu::widgets::{
+        arrange_pill, page_layout, pill_inner_width, PillShape, MENU_FONT_SIZES, PILL_PAD_X,
+        PILL_VALUE_GAP,
+    };
+    use kinetix_core::i18n::I18nCatalog;
 
     /// Window sizes (CSS pixels) of the compact profiles.
     const WINDOWS: [(f32, f32); 6] = [
@@ -2166,6 +2171,144 @@ mod tests {
                     catalog.pointer(&pointer).is_some_and(Value::is_string),
                     "{key}"
                 );
+            }
+        }
+    }
+
+    /// Sizes of the windows that must show every label of Home whole.
+    const HOME_WINDOWS: [(f32, f32); 11] = [
+        (390.0, 844.0),
+        (360.0, 640.0),
+        (360.0, 560.0),
+        (320.0, 568.0),
+        (320.0, 454.0),
+        (844.0, 390.0),
+        (844.0, 340.0),
+        (667.0, 375.0),
+        (667.0, 331.0),
+        (1024.0, 768.0),
+        (768.0, 1024.0),
+    ];
+
+    const FONT: &[u8] = include_bytes!("../../../../assets/fonts/ui_font.ttf");
+
+    /// Every optional entry of Home on or off, by the bits of `mask`.
+    fn home_model(mask: u32) -> MenuModel {
+        let on = |bit: u32| mask & (1 << bit) != 0;
+        let mut model = MenuModel::empty();
+        model.editor_available = false;
+        model.continue_target = on(0).then(|| ContinueInfo {
+            label: "Sector 800 - SINGULARITY THRONE".to_owned(),
+            resumes_live_run: false,
+            fresh: false,
+        });
+        model.daily = on(1).then(|| DailyInfo {
+            name: "D".to_owned(),
+            done_today: on(6),
+            streak: 999,
+        });
+        if on(2) {
+            model.library = vec![LibraryEntry {
+                id: 0,
+                name: "L".to_owned(),
+            }];
+        }
+        model.quit_supported = on(3);
+        model.high_score = 9_999_999;
+        model.progress.cleared = 800;
+        model.progress.flawless = 800;
+        model.progress.fast = 800;
+        model.progress.medals_available = 2400;
+        if on(4) {
+            model.achievements = vec![AchievementRow {
+                name_key: "achievements.fast.name",
+                desc_key: "achievements.fast.desc",
+                progress: 50,
+                goal: 50,
+            }];
+        }
+        model.progress.next_trail = on(5).then(|| NextTrail {
+            name: "COMET".to_owned(),
+            have: 2399,
+            need: 2400,
+        });
+        model
+    }
+
+    #[test]
+    fn no_label_of_home_is_cut() {
+        let face = ttf_parser::Face::parse(FONT, 0).unwrap();
+        let measure = |text: &str, size: u16| -> f32 {
+            let scale = f32::from(size) / f32::from(face.units_per_em());
+            text.chars()
+                .filter_map(|c| face.glyph_index(c))
+                .filter_map(|g| face.glyph_hor_advance(g))
+                .map(|a| f32::from(a) * scale)
+                .sum()
+        };
+        let smallest = MENU_FONT_SIZES[0];
+        let catalogs = [
+            include_str!("../../../../assets/locales/en.json"),
+            include_str!("../../../../assets/locales/fr.json"),
+        ]
+        .map(|raw| I18nCatalog::from_json_str(raw).unwrap());
+        let canvases: Vec<MenuCanvas> = HOME_WINDOWS
+            .iter()
+            .map(|&(w, h)| MenuCanvas::new(w, h, true))
+            .chain([MenuCanvas::default()])
+            .collect();
+        for canvas in canvases {
+            for mask in 0..128 {
+                let mut model = home_model(mask);
+                model.canvas = canvas;
+                let layout = page_layout(PageId::Home, &model, 0);
+                for i18n in &catalogs {
+                    let at = format!("{}x{} mask {mask}", canvas.w, canvas.h);
+                    for t in &layout.texts {
+                        let text = t.label.resolve(i18n);
+                        let size = if t.size == SIZE_HOME_TITLE {
+                            t.size
+                        } else {
+                            smallest
+                        };
+                        let room = t.max_w * f32::from(t.lines.max(1));
+                        assert!(measure(&text, size) <= room, "{at}: {text}");
+                    }
+                    for w in &layout.widgets {
+                        let label = w.label.resolve(i18n);
+                        let value = w.value.as_ref().map(|v| v.resolve(i18n));
+                        let inner = pill_inner_width(w.rect.w);
+                        if let Content::Primary(second) = &w.content {
+                            let inner = w.rect.w - 2.0 * PILL_PAD_X;
+                            assert!(measure(&label, smallest) <= inner, "{at}: {label}");
+                            assert!(measure(second, 22) <= inner, "{at}: {second}");
+                            continue;
+                        }
+                        let (shape, size) = arrange_pill(
+                            measure,
+                            &label,
+                            value.as_deref(),
+                            w.size,
+                            (w.rect.w, w.rect.h),
+                        );
+                        let value_w = value.as_deref().map_or(0.0, |v| measure(v, size));
+                        let fits = match shape {
+                            PillShape::Line => {
+                                let gap = value.as_ref().map_or(0.0, |_| PILL_VALUE_GAP);
+                                measure(&label, size) + gap + value_w <= inner
+                            }
+                            PillShape::Stacked => {
+                                measure(&label, size) <= inner && value_w <= inner
+                            }
+                            PillShape::Wrapped => {
+                                let lines = wrap(|s| measure(s, size), &label, inner, 2);
+                                lines.iter().all(|l| measure(l, size) <= inner)
+                                    && lines.join(" ") == label
+                            }
+                        };
+                        assert!(fits, "{at}: {label} {value:?} in {:?}", w.rect);
+                    }
+                }
             }
         }
     }

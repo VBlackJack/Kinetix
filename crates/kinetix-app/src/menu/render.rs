@@ -25,9 +25,9 @@ use super::model::MenuModel;
 use super::shapes;
 use super::state::Menu;
 use super::widgets::{
-    fit_to_sizes, Align, ChapterCard, Content, Decor, Label, MedalKind, PageId, PageLayout, Role,
-    SectorCard, TextItem, Tone, UiRect, Widget, MENU_FONT_SIZES, PANEL_BORDER, PANEL_RADIUS,
-    SIZE_HOME_TITLE,
+    arrange_pill, fit_to_sizes, pill_inner_width, Align, ChapterCard, Content, Decor, Label,
+    MedalKind, PageId, PageLayout, PillShape, Role, SectorCard, TextItem, Tone, UiRect, Widget,
+    PANEL_BORDER, PANEL_RADIUS, PILL_PAD_X, PILL_VALUE_GAP, SIZE_HOME_TITLE,
 };
 use crate::daily::format_time;
 
@@ -54,11 +54,6 @@ const PILL_RADIUS: f32 = 14.0;
 const DISABLED_ALPHA: f32 = 0.45;
 const SHADOW_OFFSET: f32 = 2.0;
 const SHADOW_ALPHA: f32 = 0.65;
-const PILL_PAD_X: f32 = 24.0;
-const PILL_VALUE_GAP: f32 = 20.0;
-/// Height, in text sizes, from which a pill can hold its label and value on two lines,
-/// and where their baselines sit from the middle of the pill.
-const STACKED_MIN_SIZES: f32 = 2.2;
 const STACKED_LABEL_RISE: f32 = 0.15;
 const STACKED_VALUE_DROP: f32 = 0.95;
 /// Baseline offset below the vertical centre of a pill, as a fraction of the font size.
@@ -66,6 +61,7 @@ const BASELINE_FACTOR: f32 = 0.35;
 const TEXT_SPACING: f32 = 1.0;
 const ELLIPSIS: &str = "...";
 const LINE_HEIGHT: f32 = 1.25;
+const WRAPPED_LINE_HEIGHT: f32 = 1.05;
 /// Card backing and pill outline.
 const CARD_COLOR: [u8; 4] = [16, 19, 40, 215];
 const CARD_FRAME_ALPHA: f32 = 0.35;
@@ -248,7 +244,12 @@ fn ellipsized(measure: impl Fn(&str) -> f32, text: &str, limit: f32) -> String {
 }
 
 /// Splits `text` into at most `lines` lines no wider than `limit` where its words allow it.
-fn wrap(measure: impl Fn(&str) -> f32, text: &str, limit: f32, lines: usize) -> Vec<String> {
+pub(super) fn wrap(
+    measure: impl Fn(&str) -> f32,
+    text: &str,
+    limit: f32,
+    lines: usize,
+) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for word in text.split_whitespace() {
         let room = out.len() < lines.max(1);
@@ -402,8 +403,8 @@ impl Painter<'_> {
         let UiRect { x, y, w, h } = widget.rect;
         let baseline = y + h * 0.5 + widget.size as f32 * BASELINE_FACTOR;
         let label = widget.label.resolve(self.i18n);
-        let pad = PILL_PAD_X.min(w * 0.08);
-        let inner = w - 2.0 * pad;
+        let inner = pill_inner_width(w);
+        let pad = (w - inner) * 0.5;
         // Minus and plus are large glyphs centred by their own box.
         if matches!(widget.role, Role::Step(_)) {
             self.line(
@@ -415,71 +416,76 @@ impl Painter<'_> {
             );
             return;
         }
-        let Some(value) = &widget.value else {
-            let centred = matches!(
+        let value = widget.value.as_ref().map(|v| v.resolve(self.i18n));
+        let centred = value.is_none()
+            && matches!(
                 widget.role,
                 Role::Extra | Role::Back | Role::PagePrev | Role::PageNext | Role::Delete(_)
             );
-            let (tx, align) = if centred {
-                (x + w * 0.5, Align::Center)
-            } else {
-                (x + pad, Align::Left)
-            };
-            self.line(
-                &label,
-                (tx, baseline),
-                (widget.size, inner, align),
-                ink,
-                ink.main,
-            );
-            return;
+        let (tx, align) = if centred {
+            (x + w * 0.5, Align::Center)
+        } else {
+            (x + pad, Align::Left)
         };
-        let value = value.resolve(self.i18n);
-        let size = f32::from(widget.size);
-        let smallest = MENU_FONT_SIZES[0];
-        let wanted = text_width(self.font, &label, smallest)
-            + PILL_VALUE_GAP
-            + text_width(self.font, &value, smallest);
-        // A tall pill too narrow for both sets the value under its label.
-        if wanted > inner && h >= size * STACKED_MIN_SIZES {
-            for (text, drop, color) in [
-                (&label, -STACKED_LABEL_RISE, ink.main),
-                (&value, STACKED_VALUE_DROP, ink.value),
-            ] {
-                self.line(
-                    text,
-                    (x + pad, y + h * 0.5 + size * drop),
-                    (widget.size, inner, Align::Left),
+        let (shape, size) = arrange_pill(
+            |text, s| text_width(self.font, text, s),
+            &label,
+            value.as_deref(),
+            widget.size,
+            (w, h),
+        );
+        let middle = y + h * 0.5 + f32::from(size) * BASELINE_FACTOR;
+        match (shape, value) {
+            (PillShape::Wrapped, _) => {
+                let lines = wrap(|t| text_width(self.font, t, size), &label, inner, 2);
+                let step = f32::from(size) * WRAPPED_LINE_HEIGHT;
+                let top = middle - step * (lines.len().saturating_sub(1)) as f32 * 0.5;
+                for (i, line) in lines.iter().enumerate() {
+                    self.line(
+                        line,
+                        (tx, top + i as f32 * step),
+                        (size, inner, align),
+                        ink,
+                        ink.main,
+                    );
+                }
+            }
+            (PillShape::Stacked, Some(value)) => {
+                for (text, drop, color) in [
+                    (&label, -STACKED_LABEL_RISE, ink.main),
+                    (&value, STACKED_VALUE_DROP, ink.value),
+                ] {
+                    self.line(
+                        text,
+                        (x + pad, y + h * 0.5 + f32::from(size) * drop),
+                        (size, inner, Align::Left),
+                        ink,
+                        color,
+                    );
+                }
+            }
+            (_, None) => {
+                self.line(&label, (tx, middle), (size, inner, align), ink, ink.main);
+            }
+            (_, Some(value)) => {
+                // The label keeps its natural width up to half the pill; the value gets the rest.
+                let label_w = text_width(self.font, &label, size).min(inner * 0.55);
+                let value_w = self.line(
+                    &value,
+                    (x + w - pad, middle),
+                    (size, inner - label_w - PILL_VALUE_GAP, Align::Right),
                     ink,
-                    color,
+                    ink.value,
+                );
+                self.line(
+                    &label,
+                    (x + pad, middle),
+                    (size, inner - value_w - PILL_VALUE_GAP, Align::Left),
+                    ink,
+                    ink.main,
                 );
             }
-            return;
         }
-        // One size for both sides, so neither is cut to keep the other large.
-        let size = fit_to_sizes(
-            |s| {
-                text_width(self.font, &label, s) + PILL_VALUE_GAP + text_width(self.font, &value, s)
-            },
-            widget.size,
-            inner,
-        );
-        // The label keeps its natural width up to half the pill; the value gets the rest.
-        let label_w = text_width(self.font, &label, size).min(inner * 0.55);
-        let value_w = self.line(
-            &value,
-            (x + w - pad, baseline),
-            (size, inner - label_w - PILL_VALUE_GAP, Align::Right),
-            ink,
-            ink.value,
-        );
-        self.line(
-            &label,
-            (x + pad, baseline),
-            (size, inner - value_w - PILL_VALUE_GAP, Align::Left),
-            ink,
-            ink.main,
-        );
     }
 
     fn primary(&self, widget: &Widget, second: &str, ink: Ink) {
