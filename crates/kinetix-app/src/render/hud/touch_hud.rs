@@ -24,6 +24,7 @@ use super::{ball_waiting, perf_badge, Heading, HudContext, HudState};
 use crate::render::{fit_ui_size, rgba, text_width, txt_centered, txt_flat, txt_scaled, wrap_text};
 use crate::tuning::*;
 use crate::vfx::draw_rounded_rect;
+use kinetix_app::menu::ellipsized;
 use kinetix_core::physics::SessionStatus;
 use macroquad::prelude::*;
 
@@ -233,8 +234,9 @@ struct Caption {
     is_name: bool,
 }
 
-/// The mode label, then the board name, wrapped to `room` and laid out downwards from `y`. The
-/// name starts a full line under the label and stops where the column ends.
+/// The mode label, then the board name, wrapped to `room` and laid out downwards from `y`. A
+/// label with a word wider than the column is left out. The name starts a full line under the
+/// label; what does not fit the column, across or down, is cut and marked.
 fn column_captions(
     mode: Option<&str>,
     name: &str,
@@ -243,9 +245,13 @@ fn column_captions(
     room: f32,
     measure: impl Fn(&str) -> f32,
 ) -> Vec<Caption> {
+    let mut label = mode.map_or_else(Vec::new, |label| wrap_text(label, room, &measure));
+    if label.iter().any(|line| measure(line) > room) {
+        label.clear();
+    }
     let mut captions = Vec::new();
     let mut y = y;
-    for text in mode.map_or_else(Vec::new, |label| wrap_text(label, room, &measure)) {
+    for text in label {
         y += TOUCH_LABEL_DY;
         captions.push(Caption {
             text,
@@ -256,12 +262,17 @@ fn column_captions(
     if !captions.is_empty() {
         y += TOUCH_LABEL_DY;
     }
-    for text in wrap_text(name, room, &measure) {
-        if y + TOUCH_LABEL_DY > bottom {
-            break;
+    let mut lines = wrap_text(name, room, &measure);
+    let fitting = ((bottom - y) / TOUCH_LABEL_DY).max(0.0) as usize;
+    if lines.len() > fitting {
+        let rest = lines.split_off(fitting.saturating_sub(1)).join(" ");
+        if fitting > 0 {
+            lines.push(rest);
         }
+    }
+    for line in lines {
         captions.push(Caption {
-            text,
+            text: ellipsized(&measure, &line, room),
             baseline: y,
             is_name: true,
         });
@@ -609,6 +620,7 @@ mod tests {
             PlaySource::Shared,
             PlaySource::EditorTest,
         ];
+        let size = f32::from(TOUCH_TEXT_MIN_SIZE);
         let mut columns = 0;
         for (sw, sh) in [
             (568.0_f32, 320.0_f32),
@@ -643,10 +655,28 @@ mod tests {
                     let y = left.y + TOUCH_HUD_INNER + blocks * TOUCH_BLOCK_H;
                     for name in &names {
                         let captions = column_captions(mode, name, y, left.y + left.h, room, |s| {
-                            text_width(&face, s, f32::from(TOUCH_TEXT_MIN_SIZE))
+                            text_width(&face, s, size)
                         });
                         let at = format!("{code} {sw}x{sh} {source:?} {name}");
                         assert!(captions.iter().any(|c| c.is_name), "{at}: no name");
+                        for c in &captions {
+                            let width = text_width(&face, &c.text, size);
+                            assert!(width <= room, "{at}: {c:?} is {width}px of {room}px");
+                            assert!(c.baseline < left.y + left.h, "{at}: {c:?}");
+                        }
+                        // The label is whole or absent, and there where it has the room.
+                        let label: Vec<&str> = captions
+                            .iter()
+                            .filter(|c| !c.is_name)
+                            .map(|c| c.text.as_str())
+                            .collect();
+                        if let Some(mode) = mode {
+                            let fits = mode
+                                .split_whitespace()
+                                .all(|word| text_width(&face, word, size) <= room);
+                            let expected = if fits { mode } else { "" };
+                            assert_eq!(label.join(" "), expected, "{at}");
+                        }
                         for pair in captions.windows(2) {
                             let gap = pair[1].baseline - pair[0].baseline;
                             assert!(gap >= TOUCH_LABEL_DY - 0.01, "{at}: {pair:?}");

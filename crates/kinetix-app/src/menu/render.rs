@@ -229,7 +229,7 @@ fn draw_fitted(font: &Font, text: &str, spec: FitSpec) -> f32 {
 }
 
 /// `text`, cut and marked when even the smallest menu size is wider than `limit`.
-fn ellipsized(measure: impl Fn(&str) -> f32, text: &str, limit: f32) -> String {
+pub fn ellipsized(measure: impl Fn(&str) -> f32, text: &str, limit: f32) -> String {
     if measure(text) <= limit {
         return text.to_owned();
     }
