@@ -71,7 +71,199 @@ extern "C" {
     fn kinetix_is_touch_device() -> u32;
 }
 
+/// The native synthesiser and the output that plays it.
+#[cfg(windows)]
+mod platform {
+    use crate::audio_out::{self, OutputSource};
+    use kinetix_app::synth::{Mixer, SoundControl};
+    use std::cell::Cell;
+    use std::sync::Arc;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    /// Longest wait, on closing, for the mixer to have rendered its ramp down.
+    const CLOSE_WAIT: Duration = Duration::from_millis(60);
+    /// Sleep between two looks at the ramp.
+    const CLOSE_POLL: Duration = Duration::from_millis(5);
+    /// Time left to the device to play what was rendered: leaving at once would cut the ramp
+    /// still in its buffer.
+    const CLOSE_DRAIN: Duration = Duration::from_millis(40);
+
+    pub struct Sound {
+        control: Arc<SoundControl>,
+        /// The control takes it together with the music switch, which can change on its own.
+        intensity: Cell<u32>,
+    }
+
+    impl Sound {
+        pub fn new() -> Self {
+            Self {
+                control: Arc::new(SoundControl::new()),
+                intensity: Cell::new(0),
+            }
+        }
+
+        pub fn set_switches(&self, muted: bool, music_enabled: bool) {
+            self.control.set_sfx_enabled(!muted);
+            self.control.set_music(music_enabled, self.intensity.get());
+        }
+
+        /// Takes effect with the next [`Sound::set_switches`].
+        pub fn set_intensity(&self, intensity: u32) {
+            self.intensity.set(intensity);
+        }
+
+        pub fn set_volumes(&self, sfx_percent: u8, music_percent: u8) {
+            self.control.set_volumes(sfx_percent, music_percent);
+        }
+
+        pub fn push_effect(&self, kind: u32, param: u32) {
+            // A dropped effect is simply not heard.
+            let _ = self.control.push_effect(kind, param);
+        }
+
+        pub fn start(&self) {
+            self.control.start();
+            let played = Arc::clone(&self.control);
+            let wanted = Arc::clone(&self.control);
+            audio_out::spawn(OutputSource {
+                render: Box::new(move |sample_rate| {
+                    let mut mixer = Mixer::new(Arc::clone(&played), sample_rate);
+                    Box::new(move |out, channels| mixer.render(out, channels))
+                }),
+                wanted: Box::new(move || wanted.wants_output()),
+            });
+        }
+
+        pub fn set_active(&self, active: bool) {
+            self.control.set_active(active);
+        }
+
+        pub fn close(&self) {
+            if !self.control.wants_output() {
+                return;
+            }
+            self.control.fade_out();
+            let asked = Instant::now();
+            if wait_for_fade(
+                || self.control.is_faded_out(),
+                || asked.elapsed(),
+                thread::sleep,
+            ) {
+                thread::sleep(CLOSE_DRAIN);
+            }
+        }
+    }
+
+    /// Sleeps until the fade is over or the wait is spent. False when nothing rendered the ramp,
+    /// for instance without a device.
+    fn wait_for_fade(
+        faded: impl Fn() -> bool,
+        elapsed: impl Fn() -> Duration,
+        mut sleep: impl FnMut(Duration),
+    ) -> bool {
+        while !faded() {
+            if elapsed() >= CLOSE_WAIT {
+                return false;
+            }
+            sleep(CLOSE_POLL);
+        }
+        true
+    }
+
+    // `start` is never called here: it would open the device of the machine.
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        const PADDLE: u32 = 1;
+
+        /// A control as after `start`, without its output.
+        fn started() -> Sound {
+            let sound = Sound::new();
+            sound.control.start();
+            sound
+        }
+
+        #[test]
+        fn no_output_is_wanted_before_start() {
+            let sound = Sound::new();
+            sound.set_volumes(100, 100);
+            sound.set_intensity(1);
+            sound.set_switches(false, true);
+            sound.set_active(true);
+            assert!(!sound.control.wants_output());
+            assert!(!sound.control.push_effect(PADDLE, 0));
+        }
+
+        #[test]
+        fn the_switches_of_the_game_reach_the_control() {
+            let sound = started();
+            sound.set_switches(true, true);
+            assert!(!sound.control.push_effect(PADDLE, 0), "muted");
+            assert!(sound.control.wants_output(), "music alone");
+            sound.set_switches(true, false);
+            assert!(!sound.control.wants_output());
+            sound.set_switches(false, false);
+            assert!(sound.control.wants_output(), "effects alone");
+            assert!(sound.control.push_effect(PADDLE, 0));
+        }
+
+        #[test]
+        fn closing_does_not_wait_when_nothing_can_be_heard() {
+            let sound = started();
+            sound.set_active(false);
+            sound.close();
+            sound.set_active(true);
+            // Closing did not ask for the fade: new sounds are still taken.
+            assert!(sound.control.push_effect(PADDLE, 0));
+        }
+
+        #[test]
+        fn the_wait_for_the_fade_is_bounded() {
+            let slept = Cell::new(Duration::ZERO);
+            let sleep = |step| slept.set(slept.get() + step);
+            assert!(!wait_for_fade(|| false, || slept.get(), sleep));
+            assert_eq!(slept.get(), CLOSE_WAIT);
+            assert!(CLOSE_WAIT + CLOSE_DRAIN <= Duration::from_millis(100));
+        }
+
+        #[test]
+        fn the_wait_ends_with_the_fade() {
+            let slept = Cell::new(Duration::ZERO);
+            let sleep = |step| slept.set(slept.get() + step);
+            assert!(wait_for_fade(
+                || slept.get() >= CLOSE_POLL,
+                || slept.get(),
+                sleep
+            ));
+            assert_eq!(slept.get(), CLOSE_POLL);
+        }
+    }
+}
+
+/// No native sound: the web page plays its own, and the other systems are silent.
+#[cfg(not(windows))]
+mod platform {
+    pub struct Sound;
+
+    impl Sound {
+        pub fn new() -> Self {
+            Self
+        }
+        pub fn set_switches(&self, _muted: bool, _music_enabled: bool) {}
+        pub fn set_intensity(&self, _intensity: u32) {}
+        pub fn set_volumes(&self, _sfx_percent: u8, _music_percent: u8) {}
+        pub fn push_effect(&self, _kind: u32, _param: u32) {}
+        pub fn start(&self) {}
+        pub fn set_active(&self, _active: bool) {}
+        #[cfg(not(target_arch = "wasm32"))]
+        pub fn close(&self) {}
+    }
+}
+
 pub struct SoundBank {
+    sound: platform::Sound,
     /// Sound effects off; the volume is kept for when they come back.
     pub muted: bool,
     pub music_enabled: bool,
@@ -84,6 +276,7 @@ pub struct SoundBank {
 impl SoundBank {
     pub async fn init() -> Self {
         Self {
+            sound: platform::Sound::new(),
             muted: false,
             music_enabled: true,
             sfx_volume: VOLUME_MAX,
@@ -91,27 +284,50 @@ impl SoundBank {
         }
     }
 
-    /// Hands the volume levels to the synthesiser (web; native builds have no sound).
+    /// Hands the volume levels and the switches to the synthesiser.
     pub fn apply_volumes(&self) {
         #[cfg(target_arch = "wasm32")]
         unsafe {
             kinetix_set_volumes(u32::from(self.sfx_volume), u32::from(self.music_volume));
         }
+        self.hand_over();
     }
 
-    #[allow(unused_variables)]
+    fn hand_over(&self) {
+        self.sound.set_switches(self.muted, self.music_enabled);
+        self.sound.set_volumes(self.sfx_volume, self.music_volume);
+    }
+
+    /// Lets the sound be heard; to be called once the saved settings are applied (the web page
+    /// does this by itself).
+    pub fn start(&self) {
+        self.hand_over();
+        self.sound.start();
+    }
+
+    /// Silences the game while its window is not in front (the web page does this by itself).
+    pub fn set_active(&self, active: bool) {
+        self.sound.set_active(active);
+    }
+
+    /// Ramps the sound down before the program ends.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn close(&self) {
+        self.sound.close();
+    }
+
     fn emit(&self, kind: u32, param: u32) {
-        #[cfg(target_arch = "wasm32")]
-        if !self.muted {
-            unsafe {
-                kinetix_synth_sfx(kind, param);
-            }
+        if self.muted {
+            return;
         }
+        #[cfg(target_arch = "wasm32")]
+        unsafe {
+            kinetix_synth_sfx(kind, param);
+        }
+        self.sound.push_effect(kind, param);
     }
 
-    #[allow(unused_variables)]
     pub fn update_music(&self, boss_active: bool, combo: u32, in_menu: bool) {
-        let enabled = u32::from(self.music_enabled);
         let intensity = if in_menu {
             0
         } else if boss_active {
@@ -123,8 +339,11 @@ impl SoundBank {
         };
         #[cfg(target_arch = "wasm32")]
         unsafe {
-            kinetix_set_music(enabled, intensity);
+            kinetix_set_music(u32::from(self.music_enabled), intensity);
         }
+        // The switches are public fields that other modules set: this runs every frame.
+        self.sound.set_intensity(intensity);
+        self.sound.set_switches(self.muted, self.music_enabled);
     }
 
     pub fn play_paddle(&self) {

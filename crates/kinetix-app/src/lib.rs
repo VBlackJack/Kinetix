@@ -31,4 +31,5 @@ pub mod satisfaction;
 pub mod share_link;
 pub mod shared_level;
 pub mod storage;
+pub mod synth;
 pub mod trails;

@@ -88,7 +88,11 @@ cargo run --release -p kinetix-levelforge -- simulate
 
 ## Son, sauvegarde et migration de la campagne
 
-Le son n'est disponible que sur le web pour l'instant : les versions natives sont silencieuses. La progression (meilleur score, secteurs débloqués, thème, langue, réglages du son) est sauvegardée sur toutes les plateformes : dans le stockage du navigateur sur le web (encodage du secteur débloqué sur 16 bits), et dans un fichier `progress.json` sur les versions natives :
+Les versions web et Windows ont les mêmes effets et la même musique ; les versions macOS et Linux restent silencieuses. Le son est synthétisé par le jeu : il n'y a aucun fichier audio. Sous Windows, il s'arrête quand la fenêtre n'est pas au premier plan, et il suit la sortie par défaut de Windows, par exemple un casque branché en cours de partie.
+
+Pas de son ? Appuyez sur `M` (effets) et `B` (musique), ou regardez les volumes dans les options : un choix fait dans une version précédente, silencieuse, a été sauvegardé. La variable d'environnement `KINETIX_NO_SOUND=1` lance le jeu sans ouvrir la sortie audio. Sur un PC dont l'audio de Windows est endommagé, si le jeu se ferme tout seul au lancement, cette variable lui permet de démarrer.
+
+La progression (meilleur score, secteurs débloqués, thème, langue, réglages du son) est sauvegardée sur toutes les plateformes : dans le stockage du navigateur sur le web (encodage du secteur débloqué sur 16 bits), et dans un fichier `progress.json` sur les versions natives :
 
 - Windows : `%APPDATA%\Kinetix\progress.json`
 - macOS : `$HOME/Library/Application Support/Kinetix/progress.json`
@@ -104,4 +108,5 @@ Les niveaux enregistrés depuis l'éditeur sont rangés à côté, dans `library
 
 - Code : Apache License 2.0 ([`LICENSE`](LICENSE)) - Copyright 2026 Julien Bombled.
 - `vendor/macroquad` embarqué : macroquad 0.4.16 (MIT OR Apache-2.0) avec le correctif amont du débordement de son atlas de glyphes en WebAssembly, appliqué par `[patch.crates-io]` en attendant une version corrigée. Voir [`vendor/macroquad/PATCH.md`](vendor/macroquad/PATCH.md).
+- Sortie audio de la version Windows : [`cpal`](https://github.com/RustAudio/cpal) (Apache-2.0).
 - Police de l'interface : Barlow, sous licence SIL Open Font License 1.1 ([`assets/fonts/OFL.txt`](assets/fonts/OFL.txt)).

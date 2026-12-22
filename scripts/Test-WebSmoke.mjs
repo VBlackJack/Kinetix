@@ -70,6 +70,26 @@ const EARLY_PAGE_ERROR = `document.addEventListener("load", (e) => {
   if (e.target.src && e.target.src.includes("gl.js")) window.dispatchEvent(new ErrorEvent("error"));
 }, true)`;
 
+// The sweeps the native synthesiser is tested against: the page must play exactly these.
+const SOUND_REFERENCE = new URL("../crates/kinetix-app/src/synth/reference_sweeps.json", import.meta.url);
+// What the reference must cover, so that a truncated file cannot pass.
+const EFFECT_KINDS = 11;
+const MUSIC_INTENSITIES = 4;
+const MUSIC_STEPS = 16;
+const SOUND_TOLERANCE = 1e-6;
+// Distinct channel levels set during the check, to tell which one a sweep follows.
+const PROBE_SFX_LEVEL = 0.25;
+const PROBE_MUSIC_LEVEL = 0.75;
+// The music sequencer is an anonymous interval: its callback is kept when the page registers it.
+const CAPTURE_INTERVALS = `(() => {
+  const register = window.setInterval.bind(window);
+  window.smokeIntervals = [];
+  window.setInterval = (handler, period, ...rest) => {
+    window.smokeIntervals.push({ handler, period });
+    return register(handler, period, ...rest);
+  };
+})()`;
+
 const PROFILES = [
   { name: "desktop", width: 640, height: 360, touch: false },
   { name: "phone", width: 360, height: 640, touch: true }
@@ -492,7 +512,81 @@ const PAGE_CONTRACTS = `(async () => {
   return { broken, notes };
 })()`;
 
-async function runProfile(page, origin, profile) {
+// Plays every effect and music step of the reference through the page, with a recorder in place of
+// `playSweep`. Returns the first difference, or null. Synchronous: the running game sets the music
+// between frames, and nothing here may let one run. The body of `playSweep` is therefore not
+// covered: the end gain of 0.001, the 20 Hz floor and the product of the gain with the level.
+function soundParity(reference, limits) {
+  const sequencers = window.smokeIntervals.filter((i) => String(i.handler).includes("musicStep"));
+  if (sequencers.length !== 1) return `${sequencers.length} music sequencers captured, expected 1`;
+  const [sequencer] = sequencers;
+  if (sequencer.period !== reference.music_step_ms) {
+    return `music step: expected ${reference.music_step_ms} ms, got ${sequencer.period} ms`;
+  }
+  for (let kind = 1; kind <= limits.kinds; kind++) {
+    if (!reference.effects.some((e) => e.kind === kind)) return `the reference has no effect of kind ${kind}`;
+  }
+  for (let intensity = 0; intensity < limits.intensities; intensity++) {
+    const entry = reference.music.find((m) => m.intensity === intensity);
+    if (entry?.steps.length !== limits.steps) return `the reference lacks the steps of intensity ${intensity}`;
+  }
+
+  const ctx = ensureAudio();
+  if (!ctx) return "the page has no audio context";
+  const saved = { playSweep, musicEnabled, musicIntensity, musicStep, sfxLevel, musicLevel };
+  let played = [];
+  const record = (play) => {
+    played = [];
+    play();
+    return played;
+  };
+  const differs = (expected, got) => typeof expected === "number"
+    ? !(Math.abs(expected - got) <= limits.tolerance * Math.abs(expected))
+    : expected !== got;
+  const compare = (where, expected, got, level) => {
+    if (got.length !== expected.length) return `${where}: expected ${expected.length} sweeps, got ${got.length}`;
+    for (let i = 0; i < expected.length; i++) {
+      const wanted = { ...expected[i], level };
+      for (const [field, value] of Object.entries(wanted)) {
+        if (differs(value, got[i][field])) {
+          return `${where}, sweep ${i}, ${field}: expected ${value}, got ${got[i][field]}`;
+        }
+      }
+    }
+    return null;
+  };
+
+  try {
+    sfxLevel = limits.sfxLevel;
+    musicLevel = limits.musicLevel;
+    playSweep = (wave, from, to, seconds, gain, delay, level = sfxLevel) => {
+      played.push({ wave, from, to, seconds, gain, delay: delay || 0, level });
+    };
+    for (const { kind, param, sweeps } of reference.effects) {
+      const got = record(() => importObject.env.kinetix_synth_sfx(kind, param));
+      const found = compare(`effect kind ${kind}, param ${param}`, sweeps, got, limits.sfxLevel);
+      if (found) return found;
+    }
+    // The sequencer is silent unless the context runs; a headless one may not.
+    Object.defineProperty(ctx, "state", { configurable: true, get: () => "running" });
+    for (const { intensity, steps } of reference.music) {
+      musicEnabled = 1;
+      musicIntensity = intensity;
+      musicStep = 0;
+      for (let step = 0; step < steps.length; step++) {
+        const got = record(sequencer.handler);
+        const found = compare(`music intensity ${intensity}, step ${step}`, steps[step], got, limits.musicLevel);
+        if (found) return found;
+      }
+    }
+    return null;
+  } finally {
+    delete ctx.state;
+    ({ playSweep, musicEnabled, musicIntensity, musicStep, sfxLevel, musicLevel } = saved);
+  }
+}
+
+async function runProfile(page, origin, profile, soundReference) {
   const { name } = profile;
   await stage(`${name}: boot`, async () => {
     await page.send("Emulation.setDeviceMetricsOverride", {
@@ -521,6 +615,15 @@ async function runProfile(page, origin, profile) {
     const { broken, notes } = await page.evaluate(PAGE_CONTRACTS);
     for (const note of notes) console.log(`${name}: note: ${note}`);
     if (broken.length > 0) throw new Error(`page contracts broken: ${broken.join("; ")}`);
+  });
+  await stage(`${name}: sound parity`, async () => {
+    const limits = {
+      kinds: EFFECT_KINDS, intensities: MUSIC_INTENSITIES, steps: MUSIC_STEPS, tolerance: SOUND_TOLERANCE,
+      sfxLevel: PROBE_SFX_LEVEL, musicLevel: PROBE_MUSIC_LEVEL
+    };
+    const difference = await page.evaluate(
+      `(${soundParity})(${JSON.stringify(soundReference)}, ${JSON.stringify(limits)})`);
+    if (difference) throw new Error(`the page sound differs from the reference: ${difference}`);
   });
   console.log(`${name}: ok (${(share * 100).toFixed(1)}% of the screen changed on start)`);
 }
@@ -626,6 +729,7 @@ async function main() {
   const root = resolve(process.argv[2] ?? join(scriptDir, "..", "dist"));
   if (!existsSync(join(root, "index.html"))) throw new Error(`no index.html in ${root}`);
 
+  const soundReference = JSON.parse(readFileSync(SOUND_REFERENCE, "utf8"));
   await removeStaleProfiles();
   const profileDir = mkdtempSync(join(tmpdir(), PROFILE_PREFIX));
   let server = null;
@@ -644,9 +748,10 @@ async function main() {
       await stage("devtools connection", async () => {
         page = await connect(endpoint);
         for (const domain of ["Page", "Runtime", "Log"]) await page.send(`${domain}.enable`);
+        await page.send("Page.addScriptToEvaluateOnNewDocument", { source: CAPTURE_INTERVALS });
       });
       for (const profile of PROFILES) {
-        await runProfile(page, origin, profile);
+        await runProfile(page, origin, profile, soundReference);
         if (page.problems.length > 0) throw new Error(`${profile.name}: page errors`);
       }
       await runDownloadFaults(page, server, origin);
