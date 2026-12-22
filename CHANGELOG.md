@@ -18,7 +18,7 @@ All notable changes to this project are documented in this file. The format foll
 - Victory and game over screens stay up for at least half a second.
 - Winning the last campaign sector leads back to the chapters page.
 - `F4` no longer ends a campaign run in progress.
-- The high score and the unlocked sector only go up: a second tab cannot lower them.
+- On the web, the high score and the unlocked sector only go up: a second tab cannot lower them.
 - `main.rs` is split into rendering, effects, hotkeys, editor input and resume modules.
 
 ### Fixed
