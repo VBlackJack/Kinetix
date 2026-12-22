@@ -154,6 +154,9 @@ fn centre_inside_boss_damages_once() {
         max_hp: 18,
         fire_timer: 100.0,
         hit_flash: 0.0,
+        presence: 1.0,
+        telegraph: 0.0,
+        motion: BossMotion::default(),
     });
     step(&mut w, CONTACT_SUBSTEPS * 2);
     let boss = w.boss.as_ref().expect("boss alive");
@@ -202,6 +205,9 @@ fn boss_at(x: f32, vx: f32) -> BossEntity {
         max_hp: BOSS_TEST_HP,
         fire_timer: 1000.0,
         hit_flash: 0.0,
+        presence: 1.0,
+        telegraph: 0.0,
+        motion: BossMotion::default(),
     }
 }
 
@@ -364,6 +370,7 @@ fn boss_hazard_shrinks_paddle_without_score_or_toast() {
     let score = w.score;
     w.hazards.push(HazardProjectile {
         x: w.paddle_x,
+        vx: 0.0,
         y: w.config.arena.paddle_y,
         vy: 0.0,
         radius: HAZARD_RADIUS,
@@ -497,6 +504,9 @@ fn boss_kill_points_use_the_configured_multiplier() {
         max_hp: 1,
         fire_timer: 1000.0,
         hit_flash: 0.0,
+        presence: 1.0,
+        telegraph: 0.0,
+        motion: BossMotion::default(),
     });
     w.balls[0].x = bx + 50.0;
     w.balls[0].y = by + 40.0 + w.balls[0].radius - 1.0;

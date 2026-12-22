@@ -38,6 +38,10 @@ const BOSS_WIDTH: f32 = 230.0;
 const BOSS_HEIGHT: f32 = 48.0;
 const BOSS_Y: f32 = 165.0;
 const HAZARD_RADIUS: f32 = 9.5;
+/// A blinking boss can be hit, and keeps firing, while its presence is at least this.
+pub const BOSS_SOLID_PRESENCE: f32 = 0.5;
+/// Number of equal hp slices of a boss; losing each one drops a bonus capsule.
+const BOSS_HP_SLICES: u32 = 4;
 /// Minimum delay between two damaging hits of the same ball on the boss, so that a ball
 /// squeezed against the boss cannot drain its HP at substep rate.
 const BOSS_HIT_COOLDOWN_SEC: f32 = 0.12;
@@ -108,9 +112,6 @@ const TOUGH_BRICK_HP: u8 = 2;
 const BRICK_COLOR_COUNT: usize = 6;
 /// Laser bolt origin offset from the paddle centre, as a fraction of the paddle width.
 const LASER_OFFSET_RATIO: f32 = 0.36;
-/// Boss turret positions as fractions of the boss width.
-const BOSS_LEFT_TURRET_RATIO: f32 = 0.25;
-const BOSS_RIGHT_TURRET_RATIO: f32 = 0.75;
 /// Boss damage dealt by a mega or fire ball.
 const BOSS_POWER_DAMAGE: u32 = 2;
 /// Hit points of a freshly loaded bumper brick.
@@ -452,12 +453,32 @@ pub struct BossEntity {
     pub max_hp: u32,
     pub fire_timer: f32,
     pub hit_flash: f32,
+    /// Opacity in 0..1, below 1 while a blinking boss fades. It cannot be hit under
+    /// `BOSS_SOLID_PRESENCE`.
+    pub presence: f32,
+    /// Warning of the next volley: 0 when none is near, rising to 1 as it fires.
+    pub telegraph: f32,
+    pub motion: BossMotion,
+}
+
+/// Internal state of the boss movement pattern.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct BossMotion {
+    /// World whose pattern the boss follows.
+    pub world: usize,
+    phase: usize,
+    /// Seconds spent in the current phase.
+    clock: f32,
+    /// True once the blink in progress has moved the boss.
+    jumped: bool,
 }
 
 #[derive(Debug, Clone)]
 pub struct HazardProjectile {
     pub x: f32,
     pub y: f32,
+    /// Horizontal speed, non zero for fan and aimed shots.
+    pub vx: f32,
     pub vy: f32,
     pub radius: f32,
 }
@@ -607,6 +628,8 @@ pub struct GameWorld {
     /// Cell geometry of the current board when it is a fine grid, `None` for coarse boards.
     fine_cell: Option<CellSize>,
     level_count: usize,
+    /// Target time of the "fast" medal, computed when the board is loaded.
+    fast_target_sec: f32,
     pub lives: u32,
     /// Ball losses that cost a life on the current board. Extra lives do not lower it; every
     /// board load starts it again at zero.
@@ -648,6 +671,7 @@ impl GameWorld {
             sudden_death_enabled: true,
             fine_cell: None,
             level_count: levels.len(),
+            fast_target_sec: 0.0,
             lives: config.gameplay.initial_lives,
             lives_lost_this_level: 0,
             combo: 0,
@@ -701,6 +725,35 @@ impl GameWorld {
         self.load_rows_with_cell(&level.rows, level.boss, level.world, level.cell);
         self.campaign_board = rules.campaign;
         self.sudden_death_enabled = rules.sudden_death;
+    }
+
+    /// Seconds under which clearing the current board earns the "fast" medal.
+    pub fn fast_target_sec(&self) -> f32 {
+        self.fast_target_sec
+    }
+
+    /// Hit points needed to clear the bricks of the board.
+    fn destructible_brick_hp(&self) -> u32 {
+        self.bricks
+            .iter()
+            .map(|brick| match brick.kind {
+                BrickKind::Standard { hp, .. }
+                | BrickKind::Moving { hp, .. }
+                | BrickKind::Bumper { hp }
+                | BrickKind::Regenerating { hp } => u32::from(hp),
+                BrickKind::Explosive => 1,
+                BrickKind::Ghost { revealed } => 2 - u32::from(revealed),
+                BrickKind::Indestructible | BrickKind::Portal => 0,
+            })
+            .sum()
+    }
+
+    fn compute_fast_target_sec(&self) -> f32 {
+        let cfg = &self.config.gameplay.fast_target;
+        let boss = self.boss.as_ref().map_or(0.0, |boss| {
+            cfg.boss_base_sec + cfg.sec_per_boss_hp * boss.max_hp as f32
+        });
+        cfg.base_sec + cfg.sec_per_brick_hp * self.destructible_brick_hp() as f32 + boss
     }
 
     /// True while the current board uses a fine brick grid (a pack level with a `cell` size).
@@ -775,6 +828,12 @@ impl GameWorld {
                 max_hp: hp,
                 fire_timer: self.config.gameplay.boss_fire_interval_sec,
                 hit_flash: 0.0,
+                presence: 1.0,
+                telegraph: 0.0,
+                motion: BossMotion {
+                    world: world_tier,
+                    ..BossMotion::default()
+                },
             });
         } else {
             self.boss = None;
@@ -840,6 +899,7 @@ impl GameWorld {
                     .push(Brick::new(x, y, brick_w, row_h, vx, kind, 0.0));
             }
         }
+        self.fast_target_sec = self.compute_fast_target_sec();
         self.reset_paddle_and_ball();
     }
 
@@ -1087,77 +1147,6 @@ impl GameWorld {
         }
     }
 
-    fn step_boss_and_hazards(&mut self, dt: f32, events: &mut Vec<GameEvent>) {
-        let wall_margin = self.config.ball.mega_radius * 2.0 + MOVING_BRICK_WALL_EXTRA_MARGIN;
-        let wall_left = self.config.arena.wall_side + wall_margin;
-        let wall_right = self.config.arena.width - self.config.arena.wall_side - wall_margin;
-
-        if let Some(boss) = &mut self.boss {
-            if boss.hit_flash > 0.0 {
-                boss.hit_flash = (boss.hit_flash - dt * BOSS_FLASH_DECAY).max(0.0);
-            }
-            boss.x += boss.vx * dt;
-            if boss.x < wall_left {
-                boss.x = wall_left;
-                boss.vx = boss.vx.abs();
-            } else if boss.x + boss.w > wall_right {
-                boss.x = wall_right - boss.w;
-                boss.vx = -boss.vx.abs();
-            }
-
-            boss.fire_timer -= dt;
-            if boss.fire_timer <= 0.0 {
-                boss.fire_timer = self.config.gameplay.boss_fire_interval_sec;
-                let hy = boss.y + boss.h;
-                let left_turret = boss.x + boss.w * BOSS_LEFT_TURRET_RATIO;
-                let right_turret = boss.x + boss.w * BOSS_RIGHT_TURRET_RATIO;
-                self.hazards.push(HazardProjectile {
-                    x: left_turret,
-                    y: hy,
-                    vy: self.config.gameplay.boss_hazard_speed,
-                    radius: HAZARD_RADIUS,
-                });
-                self.hazards.push(HazardProjectile {
-                    x: right_turret,
-                    y: hy,
-                    vy: self.config.gameplay.boss_hazard_speed,
-                    radius: HAZARD_RADIUS,
-                });
-                events.push(GameEvent::LaserFired {
-                    x: left_turret,
-                    y: hy,
-                });
-            }
-        }
-
-        let paddle_y = self.config.arena.paddle_y;
-        let paddle_h = self.config.paddle.height;
-        let paddle_half_w = self.paddle_width * 0.5;
-        let arena_h = self.config.arena.height;
-        let mut hit_player = false;
-
-        self.hazards.retain_mut(|h| {
-            h.y += h.vy * dt;
-            let hit = (h.x - self.paddle_x).abs() <= paddle_half_w + h.radius
-                && (h.y - paddle_y).abs() <= paddle_h * 0.5 + h.radius;
-            if hit {
-                hit_player = true;
-                false
-            } else {
-                h.y - h.radius <= arena_h
-            }
-        });
-
-        if hit_player {
-            events.push(GameEvent::Explosion {
-                x: self.paddle_x,
-                y: paddle_y,
-                radius: HAZARD_EXPLOSION_RADIUS,
-            });
-            self.shrink_paddle();
-        }
-    }
-
     fn step_balls(&mut self, dt: f32, events: &mut Vec<GameEvent>) {
         let wall_left = self.config.arena.wall_side;
         let wall_right = self.config.arena.width - self.config.arena.wall_side;
@@ -1275,8 +1264,13 @@ impl GameWorld {
             }
 
             // Boss collision
-            if let Some(boss) = &mut self.boss {
-                if let Some(contact) = rect_contact(&ball, boss.x, boss.y, boss.w, boss.h) {
+            let boss_rect = self
+                .boss
+                .as_ref()
+                .filter(|boss| boss.presence >= BOSS_SOLID_PRESENCE)
+                .map(|boss| (boss.x, boss.y, boss.w, boss.h));
+            if let Some((bx, by, bw, bh)) = boss_rect {
+                if let Some(contact) = rect_contact(&ball, bx, by, bw, bh) {
                     if bounce_off(&mut ball, &contact) && ball.boss_hit_cooldown <= 0.0 {
                         ball.boss_hit_cooldown = BOSS_HIT_COOLDOWN_SEC;
                         ball.stall_timer = 0.0;
@@ -1285,30 +1279,8 @@ impl GameWorld {
                         } else {
                             1
                         };
-                        boss.hp = boss.hp.saturating_sub(dmg);
-                        boss.hit_flash = 1.0;
-                        let bx = boss.x + boss.w * 0.5;
-                        let by = boss.y + boss.h * 0.5;
-                        let destroyed = boss.hp == 0;
-                        let points = if destroyed {
-                            self.config.gameplay.base_brick_score
-                                * self.config.gameplay.boss_kill_score_mult
-                        } else {
-                            0
-                        };
-                        events.push(GameEvent::BrickHit {
-                            x: ball.x,
-                            y: ball.y,
-                            color_idx: BOSS_HIT_COLOR_IDX,
-                            destroyed,
-                            points,
-                            multiplier: NO_MULTIPLIER,
-                        });
-                        if destroyed {
-                            self.boss = None;
-                            self.score += points;
-                            self.high_score = self.high_score.max(self.score);
-                            pending_explosions.push((bx, by));
+                        if let Some(centre) = self.damage_boss(dmg, (ball.x, ball.y), events) {
+                            pending_explosions.push(centre);
                         }
                     }
                 }
@@ -1709,6 +1681,10 @@ impl GameWorld {
             }
             if let Some(idx) = hit {
                 self.damage_brick(idx, false, events);
+            } else if self.boss_blocks_laser(&bolt) {
+                if let Some((x, y)) = self.damage_boss(1, (bolt.x, bolt.y), events) {
+                    self.trigger_explosion(x, y, events);
+                }
             } else {
                 keep.push(bolt);
             }
@@ -1799,6 +1775,7 @@ impl GameWorld {
                         let base_angle = clone.vx.atan2(-clone.vy) + angle_offset;
                         clone.vx = base_angle.sin();
                         clone.vy = -base_angle.cos();
+                        clone.stall_timer = 0.0;
                         self.balls.push(clone);
                     }
                 }
@@ -1838,6 +1815,8 @@ impl GameWorld {
         }
     }
 }
+
+mod boss;
 
 #[cfg(test)]
 mod tests;
