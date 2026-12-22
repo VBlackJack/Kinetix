@@ -96,6 +96,18 @@ impl Library {
         self.entries.len() != before
     }
 
+    /// Replaces this library by the stored one before a change is applied to it, so that two
+    /// tabs or instances cannot erase each other. The next id never goes back, so an id is not
+    /// handed out twice. Returns false, leaving everything as it is, when the read failed.
+    pub fn refresh_from(&mut self, stored: Result<Library, SaveError>) -> bool {
+        let Ok(mut stored) = stored else {
+            return false;
+        };
+        stored.next_id = stored.next_id.max(self.next_id);
+        *self = stored;
+        true
+    }
+
     pub fn get(&self, id: u32) -> Option<&LibraryEntry> {
         self.entries.iter().find(|entry| entry.id == id)
     }
@@ -148,15 +160,48 @@ extern "C" {
     ) -> i32;
 }
 
+/// `kinetix_store_len` result for a key that does not exist.
+#[cfg(any(target_arch = "wasm32", test))]
+const STORE_LEN_MISSING: i32 = -1;
+
+/// What the length reported by the web storage means.
+#[cfg(any(target_arch = "wasm32", test))]
+#[derive(Debug, PartialEq, Eq)]
+enum StoredLen {
+    /// No such key (or an empty value): an empty library.
+    Empty,
+    Bytes(usize),
+    /// The storage could not be read: its content is unknown.
+    Unreadable,
+}
+
+#[cfg(any(target_arch = "wasm32", test))]
+fn classify_store_len(len: i32) -> StoredLen {
+    match len {
+        STORE_LEN_MISSING | 0 => StoredLen::Empty,
+        n if n > 0 => StoredLen::Bytes(n as usize),
+        _ => StoredLen::Unreadable,
+    }
+}
+
 /// Loads the library from storage; any failure yields an empty library.
 #[cfg(target_arch = "wasm32")]
 pub fn load_library() -> Library {
+    read_stored_library().unwrap_or_default()
+}
+
+/// Reads the stored library. A missing key is an empty library; a storage that cannot be read
+/// is an error, so that nothing is written over it.
+#[cfg(target_arch = "wasm32")]
+pub fn read_stored_library() -> Result<Library, SaveError> {
     let key = LIBRARY_STORE_KEY.as_bytes();
     let len = unsafe { kinetix_store_len(key.as_ptr(), key.len() as u32) };
-    if len <= 0 {
-        return Library::default();
-    }
-    let mut buf = vec![0u8; len as usize];
+    let len = match classify_store_len(len) {
+        StoredLen::Empty => return Ok(Library::default()),
+        StoredLen::Bytes(len) => len,
+        StoredLen::Unreadable => return Err(SaveError::NotLoaded),
+    };
+    let mut buf = vec![0u8; len];
     let read = unsafe {
         kinetix_store_read(
             key.as_ptr(),
@@ -165,12 +210,12 @@ pub fn load_library() -> Library {
             buf.len() as u32,
         )
     };
-    if read != len {
-        return Library::default();
+    if usize::try_from(read) != Ok(len) {
+        return Err(SaveError::NotLoaded);
     }
-    String::from_utf8(buf)
+    Ok(String::from_utf8(buf)
         .map(|text| Library::from_json(&text))
-        .unwrap_or_default()
+        .unwrap_or_default())
 }
 
 /// Writes the library to storage.
@@ -314,6 +359,30 @@ mod native {
         }
     }
 
+    /// Reads the library again before a change is applied to it. A missing file is an empty
+    /// library; a corrupt one too, and it is backed up again before the next write. An I/O
+    /// failure is an error: the file must not be overwritten.
+    pub fn refresh_with(path: &Path, state: &mut SaveState) -> Result<Library, SaveError> {
+        let library = match read_library(path) {
+            ReadOutcome::Valid(library) => library,
+            ReadOutcome::Missing => Library::default(),
+            ReadOutcome::Unreadable => {
+                state.prepared = false;
+                Library::default()
+            }
+            ReadOutcome::IoFailed => return Err(SaveError::NotLoaded),
+        };
+        state.unloaded = false;
+        Ok(library)
+    }
+
+    pub fn refresh_session(path: &Path) -> Result<Library, SaveError> {
+        let mut state = SESSION
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        refresh_with(path, &mut state)
+    }
+
     pub fn load_from(path: &Path) -> Library {
         let mut state = SESSION
             .lock()
@@ -348,6 +417,13 @@ pub fn load_library() -> Library {
     native::library_path()
         .map(|path| native::load_from(&path))
         .unwrap_or_default()
+}
+
+/// Reads the stored library again, to apply a change to what is on disk now.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn read_stored_library() -> Result<Library, SaveError> {
+    let path = native::library_path().ok_or(SaveError::Unavailable)?;
+    native::refresh_session(&path)
 }
 
 /// Writes the library to `library.json`, preserving an unreadable file as `.bak` first. Refused
@@ -474,6 +550,37 @@ mod tests {
     }
 
     #[test]
+    fn a_missing_web_key_is_empty_and_a_failed_read_is_not() {
+        assert_eq!(classify_store_len(-1), StoredLen::Empty);
+        assert_eq!(classify_store_len(0), StoredLen::Empty);
+        assert_eq!(classify_store_len(12), StoredLen::Bytes(12));
+        assert_eq!(classify_store_len(-2), StoredLen::Unreadable);
+    }
+
+    #[test]
+    fn a_change_is_applied_to_the_stored_library_and_ids_stay_unique() {
+        let mut stored = Library::default();
+        let mut mine = Library::default();
+        let theirs = stored.add("Theirs".into(), code(1)).unwrap();
+        assert!(mine.refresh_from(Ok(stored.clone())));
+        let ours = mine.add("Ours".into(), code(2)).unwrap();
+        assert!(ours != theirs && mine.get(theirs).is_some());
+
+        // A storage that was emptied meanwhile does not make an id come back.
+        assert!(mine.refresh_from(Ok(Library::default())));
+        assert!(mine.add("Later".into(), code(3)).unwrap() > ours);
+    }
+
+    #[test]
+    fn a_failed_read_leaves_the_library_in_memory_alone() {
+        let mut mine = Library::default();
+        mine.add("Kept".into(), code(1)).unwrap();
+        let before = mine.clone();
+        assert!(!mine.refresh_from(Err(SaveError::NotLoaded)));
+        assert_eq!(mine, before);
+    }
+
+    #[test]
     fn corrupt_or_foreign_json_yields_an_empty_library() {
         for text in ["", "{ not json", "[]", "null", "42", r#"{"entries":"x"}"#] {
             assert_eq!(Library::from_json(text), Library::default(), "{text}");
@@ -502,8 +609,8 @@ mod tests {
     mod storage {
         use super::*;
         use crate::library::native::{
-            load_from, load_with, read_library, save_with, ReadOutcome, SaveState, BACKUP_NAME,
-            FILE_NAME,
+            load_from, load_with, read_library, refresh_with, save_with, ReadOutcome, SaveState,
+            BACKUP_NAME, FILE_NAME,
         };
         use std::path::PathBuf;
 
@@ -647,6 +754,35 @@ mod tests {
             assert!(result.is_err());
             assert!(!tmp.0.join(BACKUP_NAME).exists());
             assert!(!state.prepared);
+        }
+
+        #[test]
+        fn two_instances_do_not_erase_each_other() {
+            let tmp = TempDir::new("merge");
+            let path = tmp.0.join(FILE_NAME);
+            let mut first = Library::default();
+            let mut second = Library::default();
+            let mut state = SaveState::default();
+            assert!(first.refresh_from(refresh_with(&path, &mut state)));
+            first.add("First".into(), code(1)).unwrap();
+            save_with(&path, &first, &mut state).unwrap();
+            assert!(second.refresh_from(refresh_with(&path, &mut state)));
+            second.add("Second".into(), code(2)).unwrap();
+            save_with(&path, &second, &mut state).unwrap();
+            let names: Vec<String> = load_from(&path)
+                .entries
+                .into_iter()
+                .map(|e| e.name)
+                .collect();
+            assert_eq!(names, ["First", "Second"]);
+        }
+
+        #[test]
+        fn a_refresh_that_cannot_read_reports_it() {
+            let tmp = TempDir::new("merge-io");
+            let path = unreadable_dir_path(&tmp);
+            let mut state = SaveState::default();
+            assert_eq!(refresh_with(&path, &mut state), Err(SaveError::NotLoaded));
         }
 
         #[test]

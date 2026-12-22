@@ -36,7 +36,7 @@ use input::{
 };
 use kinetix_app::frame_budget::take_budget;
 use kinetix_app::library::{
-    library_is_loaded, load_library, reload_library_if_unloaded, save_library,
+    load_library, read_stored_library, reload_library_if_unloaded, save_library,
 };
 use kinetix_app::menu::{draw_menu, Menu, MenuAction, MENU_FONT_SIZES, SIZE_HOME_TITLE};
 use kinetix_app::persistence::{load_progress, load_settings, save_settings, Settings};
@@ -375,6 +375,7 @@ fn enter_empty_editor(screen: &mut AppScreen, session: &mut Session, world: &mut
     world.boss = None;
     world.lives = world.config.gameplay.initial_lives;
     world.score = 0;
+    session.editor_snapshot = None;
     *screen = AppScreen::Editor;
     enter_editor(session, world);
 }
@@ -1066,7 +1067,10 @@ async fn main() {
                         }
                         MenuAction::DeleteLibrary(id) => {
                             let outcome = match u32::try_from(id) {
-                                Ok(id) => delete_library_level(&mut library, id, save_library),
+                                Ok(id) if library.refresh_from(read_stored_library()) => {
+                                    delete_library_level(&mut library, id, save_library)
+                                }
+                                Ok(_) => LibraryOutcome::SaveFailed,
                                 Err(_) => LibraryOutcome::Missing,
                             };
                             push_library_toast(&mut popups, i18n, theme, &outcome);
@@ -1153,10 +1157,10 @@ async fn main() {
                     });
                 }
                 if is_key_pressed(KeyCode::S) {
-                    reload_library_if_unloaded(&mut library);
+                    let loaded = library.refresh_from(read_stored_library());
                     let outcome = save_board_to_library(
                         &mut library,
-                        library_is_loaded(),
+                        loaded,
                         world.export_level_code(),
                         i18n.t("menu.library.label.default_name"),
                         save_library,
@@ -3568,6 +3572,21 @@ mod tests {
         assert_eq!(session.source, PlaySource::EditorTest);
         assert!(session.editor_snapshot.is_some(), "the test board is kept");
         assert_eq!(world.status, SessionStatus::Playing);
+    }
+
+    #[test]
+    fn a_new_level_starts_empty_even_after_a_test_play() {
+        let config: GameConfig = serde_json::from_str(RAW_GAME_CONFIG).expect("config");
+        let pack: LevelPack = serde_json::from_str(RAW_LEVELS).expect("levels");
+        let mut world = GameWorld::new(config, &pack.levels);
+        world.load_pack_level(0, &pack.levels, PlaySource::Campaign.pack_rules());
+        let mut session = Session::campaign();
+        let mut screen = AppScreen::InGame;
+        toggle_editor(&mut screen, &mut session, &mut world);
+        toggle_editor(&mut screen, &mut session, &mut world);
+        assert!(session.editor_snapshot.is_some());
+        enter_empty_editor(&mut screen, &mut session, &mut world);
+        assert!(world.bricks.is_empty());
     }
 
     #[test]

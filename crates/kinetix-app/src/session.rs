@@ -50,7 +50,14 @@ impl Session {
 /// Enters the level editor: the board edited from here on belongs to an editor test, whatever
 /// was being played before, so it can never reach the campaign progress. Fresh paddle and ball.
 /// A fine grid cannot be edited: entering from one starts from an empty coarse board.
+/// Coming back from a test play restores the board as it was drawn, not as the play left it.
 pub(crate) fn enter_editor(session: &mut Session, world: &mut GameWorld) {
+    if session.source == PlaySource::EditorTest {
+        if let Some(code) = session.editor_snapshot.take() {
+            // A snapshot with nothing to destroy does not import: the board stays as it is.
+            let _ = world.import_level_code(&code);
+        }
+    }
     session.source = PlaySource::EditorTest;
     session.editor_snapshot = None;
     if world.is_fine_board() {
@@ -1645,6 +1652,26 @@ mod tests {
         );
         assert_eq!(outcome, PauseOutcome::ToEditor);
         assert_eq!(world.status, SessionStatus::Paused);
+    }
+
+    #[test]
+    fn coming_back_from_a_test_play_shows_the_board_as_drawn() {
+        let (mut world, pack) = dev_test_world();
+        let mut session = Session::campaign();
+        start_run_from_title(
+            &mut world,
+            &mut DevState::default(),
+            &pack.levels,
+            0,
+            PlaySource::Campaign,
+        );
+        enter_editor(&mut session, &mut world);
+        start_editor_test(&mut session, &mut world);
+        let drawn = world.export_level_code();
+        world.bricks.truncate(1);
+        enter_editor(&mut session, &mut world);
+        assert_eq!(world.export_level_code(), drawn);
+        assert!(session.editor_snapshot.is_none());
     }
 
     #[test]
