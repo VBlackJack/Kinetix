@@ -1494,8 +1494,6 @@ async fn main() {
                 },
             );
             set_camera(&arena_camera);
-            // Toasts stay readable over the menu panel.
-            effects.draw_popups(&ui_font);
         }
 
         if dev_state.active {
@@ -1528,7 +1526,9 @@ async fn main() {
         }
 
         set_default_camera();
-        profile.draw_announcements(raw_dt, &ui_font, theme);
+        // Over a menu the toasts are boxed at the top of the window, clear of the buttons.
+        let toasts = effects.toasts().filter(|_| menu_visible);
+        profile.draw_announcements(raw_dt, &ui_font, theme, toasts);
 
         next_frame().await
     }

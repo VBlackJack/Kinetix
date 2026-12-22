@@ -179,10 +179,22 @@ impl Profile {
         }
     }
 
-    /// Draws the announcements at the top of the window, above everything else.
-    pub(crate) fn draw_announcements(&mut self, dt: f32, font: &Font, theme: &ThemeDef) {
+    /// Draws `toasts`, then the announcements, at the top of the window, above everything else.
+    pub(crate) fn draw_announcements<'t>(
+        &mut self,
+        dt: f32,
+        font: &Font,
+        theme: &ThemeDef,
+        toasts: impl Iterator<Item = (&'t str, Color)>,
+    ) {
         self.announcements
             .update(dt, ANNOUNCE_MAX_SHOWN, ANNOUNCE_LIFE_SEC);
+        let accent = rgba(theme.text_accent);
+        let unlocked = self.announcements.visible().map(|(text, left)| {
+            let mut color = accent;
+            color.a = (left / ANNOUNCE_FADE_SEC).min(1.0);
+            (text, color)
+        });
         let width = screen_width();
         let base = if width < ANNOUNCE_SMALL_BELOW_W {
             ANNOUNCE_SMALL_FONT_SIZE
@@ -190,7 +202,9 @@ impl Profile {
             ANNOUNCE_FONT_SIZE
         };
         let mut y = screen_height() * ANNOUNCE_TOP_SHARE;
-        for (text, left) in self.announcements.visible() {
+        let mut lines: Vec<(&str, Color)> = toasts.collect();
+        lines.extend(unlocked);
+        for (text, color) in lines {
             let size = fit_ui_size(
                 font,
                 text,
@@ -200,24 +214,13 @@ impl Profile {
             );
             let w = text_width(font, text, size) + 2.0 * ANNOUNCE_PAD_X;
             let h = f32::from(size) * 1.8;
-            let alpha = (left / ANNOUNCE_FADE_SEC).min(1.0);
-            let fade = |mut c: Color| {
-                c.a *= alpha;
-                c
-            };
             let x = (width - w) * 0.5;
-            let edge = fade(rgba(theme.text_accent));
-            draw_rounded_rect(x, y, w, h, h * 0.25, edge);
-            draw_rounded_rect(
-                x + 2.0,
-                y + 2.0,
-                w - 4.0,
-                h - 4.0,
-                h * 0.25,
-                fade(rgba(TOAST_BG_COLOR)),
-            );
+            let mut back = rgba(TOAST_BG_COLOR);
+            back.a *= color.a;
+            draw_rounded_rect(x, y, w, h, h * 0.25, color);
+            draw_rounded_rect(x + 2.0, y + 2.0, w - 4.0, h - 4.0, h * 0.25, back);
             let baseline = y + h * 0.5 + f32::from(size) * 0.35;
-            txt_centered(font, text, width * 0.5, baseline, size, edge);
+            txt_centered(font, text, width * 0.5, baseline, size, color);
             y += h + ANNOUNCE_GAP;
         }
     }
