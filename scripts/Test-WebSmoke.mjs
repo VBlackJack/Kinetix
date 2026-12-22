@@ -26,7 +26,10 @@ import { extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
 
-const TOTAL_TIMEOUT_MS = 55000;
+// Ceiling for a cold CI runner rendering with software WebGL; a local run takes well under a minute.
+const TOTAL_TIMEOUT_MS = 120000;
+// A machine without an audio device can leave AudioContext.resume() pending for ever.
+const AUDIO_RESUME_TIMEOUT_MS = 2000;
 const COMMAND_TIMEOUT_MS = 20000;
 const BOOT_TIMEOUT_MS = 20000;
 const POLL_MS = 200;
@@ -44,6 +47,10 @@ const MIN_STARTED_DIFF = 0.04;
 const PIXEL_DIFF_THRESHOLD = 48;
 const SAMPLE_STEP = 4;
 const MISSING_IMPORT = /^(No \S+ function in gl\.js|Missed function:)/;
+// Raises a page error before the game has started, as a browser extension script can.
+const EARLY_PAGE_ERROR = `document.addEventListener("load", (e) => {
+  if (e.target.src && e.target.src.includes("gl.js")) window.dispatchEvent(new ErrorEvent("error"));
+}, true)`;
 
 const PROFILES = [
   { name: "desktop", width: 1280, height: 720, touch: false },
@@ -269,6 +276,7 @@ async function waitForGame(page) {
 // Behaviours of the page glue, evaluated in the page once the game runs. Returns the broken ones.
 const PAGE_CONTRACTS = `(async () => {
   const broken = [];
+  const notes = [];
   const check = (ok, name) => { if (!ok) broken.push(name); };
   const env = importObject.env;
   const pause = () => new Promise((done) => setTimeout(done, 100));
@@ -314,9 +322,20 @@ const PAGE_CONTRACTS = `(async () => {
     for (let i = 0; i < 20 && ctx.state !== state; i++) await pause();
     return ctx.state === state;
   };
-  await ctx.resume();
+  await Promise.race([
+    ctx.resume().catch(() => {}),
+    new Promise((done) => setTimeout(done, ${AUDIO_RESUME_TIMEOUT_MS}))
+  ]);
+  const ran = ctx.state === "running";
+  // Without a running context only the page's reaction can be checked: report it as running.
+  if (!ran) Object.defineProperty(ctx, "state", { configurable: true, get: () => "running" });
   hide(true);
-  check(await reaches("suspended"), "audio keeps running while the page is hidden");
+  if (ran) {
+    check(await reaches("suspended"), "audio keeps running while the page is hidden");
+  } else {
+    delete ctx.state;
+    notes.push("audio never ran (no output device?): suspension on a hidden page not checked");
+  }
   // Only the request is checked: a headless audio device can take seconds to start again.
   let resumeRequested = false;
   const resume = ctx.resume.bind(ctx);
@@ -330,7 +349,7 @@ const PAGE_CONTRACTS = `(async () => {
   delete document.hidden;
 
   for (const kind of [9, 10, 11]) env.kinetix_synth_sfx(kind, 0);
-  return broken;
+  return { broken, notes };
 })()`;
 
 async function runProfile(page, origin, profile) {
@@ -355,9 +374,19 @@ async function runProfile(page, origin, profile) {
   if (share < MIN_STARTED_DIFF) {
     throw new Error(`the game did not start after Enter x${ENTER_PRESSES} (${(share * 100).toFixed(1)}% changed)`);
   }
-  const broken = await page.evaluate(PAGE_CONTRACTS);
+  const { broken, notes } = await page.evaluate(PAGE_CONTRACTS);
+  for (const note of notes) console.log(`${profile.name}: note: ${note}`);
   if (broken.length > 0) throw new Error(`page contracts broken: ${broken.join("; ")}`);
   console.log(`${profile.name}: ok (${(share * 100).toFixed(1)}% of the screen changed on start)`);
+}
+
+// A page error before the first draw must not leave the loading screen over a running game.
+async function runEarlyError(page, origin) {
+  await page.send("Page.addScriptToEvaluateOnNewDocument", { source: EARLY_PAGE_ERROR });
+  await page.send("Page.navigate", { url: `${origin}/` });
+  await sleep(POLL_MS);
+  await waitForGame(page);
+  console.log("early page error: ok");
 }
 
 // Kills the whole process tree while its root is still alive: killing the root alone leaves the
@@ -435,6 +464,7 @@ async function main() {
           throw new Error(`${profile.name}: ${page.problems.join("\n  ")}`);
         }
       }
+      await runEarlyError(page, origin);
     };
     await Promise.race([
       run(),

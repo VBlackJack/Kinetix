@@ -281,8 +281,9 @@
         root.hidden = false;
       }
 
+      // A first draw proves the game runs: it also clears a failure reported before it, such as
+      // an error thrown by a browser extension script.
       function done() {
-        if (finished) return;
         finished = true;
         root.hidden = true;
       }
@@ -302,7 +303,7 @@
       // A trap during the first frame would otherwise leave the loading screen up for ever.
       window.addEventListener("error", () => fail("loadFailed"));
 
-      return { progress, fail, done, unsupportedReason, isFinished: () => finished };
+      return { progress, fail, done, unsupportedReason };
     })();
   </script>
   <script src="gl.js?v=__KINETIX_BUILD__" onerror="boot.fail('loadFailed')"></script>
@@ -985,7 +986,8 @@
     const unsupported = boot.unsupportedReason();
     if (unsupported) {
       boot.fail(unsupported);
-    } else if (!boot.isFinished()) {
+    } else if (typeof register_plugins === "function") {
+      // Without gl.js its onerror has already reported the failure.
       startGame("kinetix-app.wasm?v=__KINETIX_BUILD__").catch((error) => {
         console.error(error);
         boot.fail("loadFailed");

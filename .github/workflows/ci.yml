@@ -54,6 +54,11 @@ jobs:
         shell: pwsh
         run: pwsh -NoProfile -File scripts/Build-Web.ps1
 
+      # The smoke test needs the global WebSocket.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
       - name: Smoke test the web bundle
         run: node scripts/Test-WebSmoke.mjs
 
