@@ -354,6 +354,7 @@
     "prism": "PRISM"
   },
   "announce": {
+    "achievement": "ACHIEVEMENT: {name}",
     "trail": "NEW TRAIL: {name}"
   },
   "share": {

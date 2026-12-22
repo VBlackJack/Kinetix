@@ -82,6 +82,14 @@ fn best_world(records: &Records, unlocked: usize, levels: &[LevelDef]) -> (u32, 
         .unwrap_or((0, 1))
 }
 
+/// Achievements earned in `after` and not yet in `before`.
+pub fn newly_earned<'a>(before: &[Achievement], after: &'a [Achievement]) -> Vec<&'a Achievement> {
+    after
+        .iter()
+        .filter(|a| a.earned() && !before.iter().any(|b| b.id == a.id && b.earned()))
+        .collect()
+}
+
 /// Status of every achievement, in display order. `levels` is the campaign, indexed by sector.
 pub fn status(
     records: &Records,
@@ -196,5 +204,20 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn only_what_was_just_earned_is_new() {
+        let item = |id, progress| Achievement {
+            id,
+            name_key: "n",
+            desc_key: "d",
+            progress,
+            goal: 2,
+        };
+        let before = [item("a", 2), item("b", 1), item("c", 0)];
+        let after = [item("a", 2), item("b", 2), item("c", 1)];
+        let new: Vec<_> = newly_earned(&before, &after).iter().map(|a| a.id).collect();
+        assert_eq!(new, ["b"]);
     }
 }

@@ -26,6 +26,7 @@ use crate::render::{fit_ui_size, rgba, text_width, txt_centered, MALUS_COLOR};
 use crate::session::Session;
 use crate::tuning::*;
 use crate::vfx::draw_rounded_rect;
+use kinetix_app::achievements::{self, Achievement};
 use kinetix_app::announce::Announcements;
 use kinetix_app::daily::DailyState;
 use kinetix_app::prefs::{next_renderer, volume_or_max, Prefs};
@@ -33,7 +34,7 @@ use kinetix_app::records::Records;
 use kinetix_app::run_record::{ledger, report_board, BoardEnd, BoardReport, BoardTracker, Ledger};
 use kinetix_app::storage::SaveError;
 use kinetix_app::trails::{TrailCatalog, TrailDef, TrailSelection};
-use kinetix_core::config::ThemeDef;
+use kinetix_core::config::{LevelDef, ThemeDef};
 use kinetix_core::i18n::I18nCatalog;
 use kinetix_core::physics::GameWorld;
 use macroquad::prelude::*;
@@ -145,6 +146,28 @@ impl Profile {
         self.menu_changed = true;
     }
 
+    /// Every achievement as the stored results give it.
+    pub(crate) fn achievements(&self, unlocked: usize, levels: &[LevelDef]) -> Vec<Achievement> {
+        achievements::status(&self.records, unlocked, levels, &self.daily)
+    }
+
+    /// Announces the achievements earned since `before` was taken.
+    fn announce_achievements(
+        &mut self,
+        i18n: &I18nCatalog,
+        before: &[Achievement],
+        unlocked: usize,
+        levels: &[LevelDef],
+    ) {
+        for achievement in achievements::newly_earned(before, &self.achievements(unlocked, levels))
+        {
+            let text = i18n
+                .t("announce.achievement")
+                .replace("{name}", i18n.t(achievement.name_key));
+            self.announcements.push(text);
+        }
+    }
+
     /// Announces the trails that `after` medals unlock and `before` did not.
     fn announce_trails(&mut self, i18n: &I18nCatalog, before: u32, after: u32) {
         let had = self.trails.unlocked(before).len();
@@ -215,7 +238,7 @@ impl Profile {
         world: &GameWorld,
         session: &Session,
         dev: &DevState,
-        sectors: usize,
+        levels: &[LevelDef],
         i18n: &I18nCatalog,
     ) {
         let Some(end) = self.tracker.observe(world.status) else {
@@ -229,7 +252,9 @@ impl Profile {
         );
         let run = self.tracker.run_result(world);
         let unlocked = self.tracker.unlocked_before();
+        let sectors = levels.len();
         let medals_before = self.medal_total(sectors, unlocked);
+        let achieved_before = self.achievements(unlocked, levels);
         let report = report_board(
             end,
             ledger,
@@ -252,9 +277,15 @@ impl Profile {
                 Ledger::None => {}
             }
         }
-        let medals_after = self.medal_total(sectors, world.max_unlocked_level.max(unlocked));
-        if matches!(ledger, Ledger::Campaign(_)) {
+        // A board without a ledger unlocks nothing that is kept.
+        if end == BoardEnd::Won && ledger != Ledger::None {
+            let unlocked_after = match ledger {
+                Ledger::Campaign(_) => world.max_unlocked_level.max(unlocked),
+                _ => unlocked,
+            };
+            let medals_after = self.medal_total(sectors, unlocked_after);
             self.announce_trails(i18n, medals_before, medals_after);
+            self.announce_achievements(i18n, &achieved_before, unlocked_after, levels);
         }
         self.menu_changed = true;
     }

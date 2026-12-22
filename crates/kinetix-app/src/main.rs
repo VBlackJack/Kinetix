@@ -47,7 +47,7 @@ use kinetix_app::library::{
     load_library, read_stored_library, reload_library_if_unloaded, save_library,
 };
 use kinetix_app::menu::{
-    draw_menu, FocusAnim, Menu, MenuAction, MenuBackdrop, MenuCanvas, MenuFrame,
+    draw_menu, AchievementRow, FocusAnim, Menu, MenuAction, MenuBackdrop, MenuCanvas, MenuFrame,
 };
 use kinetix_app::persistence::{load_progress, load_settings, save_settings, Settings};
 use kinetix_app::play_source::PlaySource;
@@ -687,6 +687,16 @@ async fn main() {
             model.sfx_volume = Some(shown_volume(!sfx.muted, sfx.sfx_volume));
             model.music_volume = Some(shown_volume(sfx.music_enabled, sfx.music_volume));
             model.renderer_auto = profile.auto_renderer;
+            model.achievements = profile
+                .achievements(world.max_unlocked_level, &level_pack.levels)
+                .iter()
+                .map(|a| AchievementRow {
+                    name_key: a.name_key,
+                    desc_key: a.desc_key,
+                    progress: a.progress,
+                    goal: a.goal,
+                })
+                .collect();
             let medals = profile.medal_total(level_pack.levels.len(), world.max_unlocked_level);
             model.trail = Some(trail_info(
                 i18n,
@@ -1206,7 +1216,7 @@ async fn main() {
         }
         campaign_run_started |=
             screen == AppScreen::InGame && session.source == PlaySource::Campaign;
-        profile.observe(&world, &session, &dev_state, level_pack.levels.len(), i18n);
+        profile.observe(&world, &session, &dev_state, &level_pack.levels, i18n);
         profile.warn(&mut effects, i18n);
         sync_progress(&mut progress_guard, &dev_state, &mut world, session.source);
         // A new high score is persisted without waiting for pause / game over, throttled.
