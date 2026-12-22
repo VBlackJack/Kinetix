@@ -371,7 +371,7 @@ fn a_new_mixer_discards_the_queued_effects() {
 }
 
 #[test]
-fn every_channel_carries_the_same_signal() {
+fn only_the_front_pair_carries_the_signal() {
     let mono = {
         let control = effects_only();
         let mut mixer = Mixer::new(control.clone(), RATE);
@@ -387,7 +387,9 @@ fn every_channel_carries_the_same_signal() {
         mixer.render(&mut out, channels);
         assert_eq!(out.pop(), Some(0.0));
         for (frame, &wanted) in out.chunks(channels).zip(&mono) {
-            assert!(frame.iter().all(|&s| s == wanted));
+            let (front, others) = frame.split_at(2);
+            assert!(front.iter().all(|&s| s == wanted));
+            assert!(others.iter().all(|&s| s == 0.0));
         }
     }
 }
@@ -410,10 +412,25 @@ fn an_inactive_window_fades_to_silence_then_comes_back() {
     control.set_active(true);
     let step = seconds(RATE, f64::from(MUSIC_STEP_MS) / 1000.0);
     assert_eq!(control.take_music_step(), 1, "the sequencer stood still");
-    let back = render(&mut mixer, step * 2, 480);
-    assert!(peak(&back) > 0.0);
-    assert!(peak(&back[..ramp / 10]) <= 0.1);
     assert!(mixer.effects.iter().all(Voice::is_free), "effects are gone");
+    let full = {
+        let control = effects_only();
+        let mut mixer = Mixer::new(control.clone(), RATE);
+        control.push_effect(PORTAL, 0);
+        render(&mut mixer, ramp * 3, 480)
+    };
+    control.push_effect(PORTAL, 0);
+    let back = render(&mut mixer, step * 2, 480);
+    let start = peak(&back[..ramp / 4]);
+    assert!(
+        start > 0.0 && start < peak(&full[..ramp / 4]) / 2.0,
+        "{start}"
+    );
+    // No music step is due yet: past the ramp only the new effect sounds, at its full level.
+    for (&got, &wanted) in back[ramp + 1..ramp * 3].iter().zip(&full[ramp + 1..]) {
+        assert!((got - wanted).abs() <= SAMPLE_TOLERANCE, "{got} {wanted}");
+    }
+    assert!(peak(&back[step..]) > 0.0, "the music is back");
 }
 
 #[test]

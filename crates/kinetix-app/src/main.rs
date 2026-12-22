@@ -123,8 +123,16 @@ fn focus_loss_pauses(in_game: bool, playing: bool, focus_lost: bool) -> bool {
 struct FocusWatcher {
     /// Focus was lost at least once, even if it came back since: the game pauses.
     lost: bool,
-    /// Where the last event left the window, for the sound; none when no event told.
-    in_front: Option<bool>,
+    /// Losses not yet matched by a return, for the sound; kept from one frame to the next.
+    /// macroquad reports a return both for an activation and for the end of a minimise, so a
+    /// window restored behind another one gets a single return for its two losses.
+    losses: u32,
+}
+
+impl FocusWatcher {
+    fn in_front(&self) -> bool {
+        self.losses == 0
+    }
 }
 
 impl miniquad::EventHandler for FocusWatcher {
@@ -132,18 +140,18 @@ impl miniquad::EventHandler for FocusWatcher {
     fn draw(&mut self) {}
     fn window_minimized_event(&mut self) {
         self.lost = true;
-        self.in_front = Some(false);
+        self.losses = self.losses.saturating_add(1);
     }
     fn window_restored_event(&mut self) {
-        self.in_front = Some(true);
+        self.losses = self.losses.saturating_sub(1);
     }
     // Keys and clicks only reach a window in front, so they make up for a return that was not
     // reported. Pointer motion does not: Windows also sends it to windows behind.
     fn key_down_event(&mut self, _keycode: KeyCode, _keymods: miniquad::KeyMods, _repeat: bool) {
-        self.in_front = Some(true);
+        self.losses = 0;
     }
     fn mouse_button_down_event(&mut self, _button: MouseButton, _x: f32, _y: f32) {
-        self.in_front = Some(true);
+        self.losses = 0;
     }
 }
 
@@ -680,9 +688,7 @@ async fn main() {
                 &mut focus_watcher,
                 focus_subscriber,
             );
-            if let Some(in_front) = focus_watcher.in_front.take() {
-                sfx.set_active(in_front);
-            }
+            sfx.set_active(focus_watcher.in_front());
             let focus_lost = std::mem::take(&mut focus_watcher.lost);
             if focus_loss_pauses(
                 screen == AppScreen::InGame,
@@ -1737,35 +1743,53 @@ mod tests {
         watcher
     }
 
+    const LOSS: fn(&mut FocusWatcher) = |w| miniquad::EventHandler::window_minimized_event(w);
+    const BACK: fn(&mut FocusWatcher) = |w| miniquad::EventHandler::window_restored_event(w);
+
     #[test]
-    fn the_last_focus_event_of_a_frame_decides_for_the_sound() {
-        use miniquad::EventHandler;
-        let loss: fn(&mut FocusWatcher) = |w| w.window_minimized_event();
-        let back: fn(&mut FocusWatcher) = |w| w.window_restored_event();
-        assert_eq!(watched(&[]).in_front, None);
-        assert_eq!(watched(&[loss]).in_front, Some(false));
-        assert_eq!(watched(&[back]).in_front, Some(true));
-        assert_eq!(watched(&[back, loss]).in_front, Some(false));
-        let returned = watched(&[loss, back]);
-        assert_eq!(returned.in_front, Some(true));
-        assert!(returned.lost, "a loss undone within the frame still pauses");
-        assert!(!watched(&[back]).lost);
+    fn the_window_is_in_front_once_every_loss_has_its_return() {
+        assert!(watched(&[]).in_front());
+        assert!(!watched(&[LOSS]).in_front());
+        assert!(watched(&[LOSS, BACK]).in_front());
+        // A minimise is reported twice each way; a restore behind another window only once.
+        assert!(!watched(&[LOSS, LOSS, BACK]).in_front());
+        assert!(watched(&[LOSS, LOSS, BACK, BACK]).in_front());
+        assert!(watched(&[BACK]).in_front());
+        assert!(!watched(&[BACK, LOSS]).in_front(), "a return is not banked");
+    }
+
+    #[test]
+    fn a_loss_undone_within_the_frame_still_pauses() {
+        let returned = watched(&[LOSS, BACK]);
+        assert!(returned.in_front());
+        assert!(returned.lost);
+        assert!(!watched(&[BACK]).lost);
+    }
+
+    #[test]
+    fn the_losses_outlast_the_frame() {
+        let mut watcher = watched(&[LOSS, LOSS]);
+        // What the loop takes at the end of a frame.
+        assert!(std::mem::take(&mut watcher.lost));
+        BACK(&mut watcher);
+        assert!(!watcher.in_front());
+        BACK(&mut watcher);
+        assert!(watcher.in_front());
     }
 
     #[test]
     fn a_key_or_a_click_tells_that_the_window_is_in_front() {
         use miniquad::EventHandler;
-        let loss: fn(&mut FocusWatcher) = |w| w.window_minimized_event();
         let key: fn(&mut FocusWatcher) =
             |w| w.key_down_event(KeyCode::Space, miniquad::KeyMods::default(), false);
         let click: fn(&mut FocusWatcher) =
             |w| w.mouse_button_down_event(MouseButton::Left, 0.0, 0.0);
         let motion: fn(&mut FocusWatcher) = |w| w.mouse_motion_event(1.0, 1.0);
-        assert_eq!(watched(&[key]).in_front, Some(true));
-        assert_eq!(watched(&[click]).in_front, Some(true));
-        assert_eq!(watched(&[loss, motion]).in_front, Some(false));
+        assert!(watched(&[LOSS, LOSS, key]).in_front());
+        assert!(watched(&[LOSS, click]).in_front());
+        assert!(!watched(&[LOSS, motion]).in_front());
         // Alt+Tab: the keys come before the loss.
-        assert_eq!(watched(&[key, loss]).in_front, Some(false));
+        assert!(!watched(&[key, LOSS]).in_front());
     }
 
     #[test]

@@ -35,6 +35,9 @@ const KNEE: f32 = 0.8;
 const MIN_SAMPLE_RATE: u32 = 8_000;
 const MAX_SAMPLE_RATE: u32 = 768_000;
 const PERCENT: f64 = 100.0;
+/// Channels the signal goes to, the front pair. The page is stereo: on a surround output the
+/// centre, the subwoofer and the others would add to its level.
+const SOUND_CHANNELS: usize = 2;
 
 /// Renders the sound. One per opened output; a new one discards the effects still queued.
 pub struct Mixer {
@@ -94,7 +97,10 @@ impl Mixer {
                 .chain(self.music.iter_mut())
                 .map(Voice::next_sample)
                 .sum();
-            frame.fill(soft_clip(sum as f32) * self.gain);
+            let sample = soft_clip(sum as f32) * self.gain;
+            for channel in frame.iter_mut().take(SOUND_CHANNELS) {
+                *channel = sample;
+            }
         }
     }
 
