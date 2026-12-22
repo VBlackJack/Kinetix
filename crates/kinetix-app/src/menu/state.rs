@@ -19,7 +19,6 @@
 use super::model::{LibraryId, MenuAction, MenuInput, MenuModel};
 use super::widgets::{
     page_layout, Activation, Label, PageId, PageLayout, PageStep, Role, Widget, CONFIRM_DELETE_KEY,
-    SECTORS_PER_PAGE,
 };
 
 /// A page left behind by navigation, restored by Back.
@@ -28,6 +27,16 @@ struct Frame {
     page: PageId,
     focus: usize,
     list_page: usize,
+    anchor: Option<Anchor>,
+}
+
+/// What focus stood on, and the list page size it was counted with. A window resize changes the
+/// size; the role finds the same entry again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Anchor {
+    page: PageId,
+    page_size: usize,
+    role: Role,
 }
 
 /// A pointer press remembered until release: page, list page, widget index.
@@ -52,6 +61,7 @@ pub struct Menu {
     renderer_dirty: bool,
     /// Library entry whose Delete button was activated once and now asks for confirmation.
     armed_delete: Option<LibraryId>,
+    anchor: Option<Anchor>,
 }
 
 impl Default for Menu {
@@ -72,6 +82,7 @@ impl Menu {
             pressed_on: None,
             renderer_dirty: false,
             armed_delete: None,
+            anchor: None,
         }
     }
 
@@ -97,6 +108,7 @@ impl Menu {
             page: PageId::Home,
             focus: 0,
             list_page: 0,
+            anchor: None,
         });
         self.page = PageId::Daily;
         self.last_pointer = pointer;
@@ -109,6 +121,7 @@ impl Menu {
             page: PageId::Home,
             focus: 0,
             list_page: 0,
+            anchor: None,
         });
         self.page = PageId::Shared;
         self.last_pointer = pointer;
@@ -137,6 +150,7 @@ impl Menu {
                     page: PageId::Home,
                     focus,
                     list_page: 0,
+                    anchor: None,
                 });
                 self.page = page;
                 self.enter_page(model);
@@ -218,9 +232,49 @@ impl Menu {
 
     /// Advances the menu by one frame and returns the action the app must perform.
     pub fn update(&mut self, input: &MenuInput, model: &MenuModel) -> MenuAction {
+        self.follow_page_size(model);
         let action = self.step(input, model);
+        self.follow_page_size(model);
+        self.keep_anchor(model);
         self.disarm_if_stale(model);
         action
+    }
+
+    /// Keeps focus on its entry when the number of entries per page changed under it.
+    fn follow_page_size(&mut self, model: &MenuModel) {
+        let Some(anchor) = self.anchor.filter(|a| a.page == self.page) else {
+            return;
+        };
+        let size = self.layout(model).page_size;
+        if size == anchor.page_size || size == 0 {
+            return;
+        }
+        self.list_page = match anchor.role {
+            Role::Item(item) | Role::Delete(item) => item / size,
+            _ => self.list_page * anchor.page_size / size,
+        };
+        let layout = self.layout(model);
+        self.list_page = layout.list_page;
+        self.focus = layout
+            .widgets
+            .iter()
+            .position(|w| w.role == anchor.role)
+            .unwrap_or(0);
+        self.pressed_on = None;
+        self.anchor = Some(Anchor {
+            page_size: size,
+            ..anchor
+        });
+    }
+
+    /// Remembers what focus stands on.
+    fn keep_anchor(&mut self, model: &MenuModel) {
+        let layout = self.layout(model);
+        self.anchor = layout.widgets.get(self.focus).map(|w| Anchor {
+            page: self.page,
+            page_size: layout.page_size,
+            role: w.role,
+        });
     }
 
     /// Drops the delete confirmation once focus left the armed button or the page changed.
@@ -387,6 +441,7 @@ impl Menu {
             page: self.page,
             focus: self.focus,
             list_page: self.list_page,
+            anchor: self.anchor,
         });
         self.page = page;
         self.pressed_on = None;
@@ -403,6 +458,7 @@ impl Menu {
         self.page = frame.page;
         self.focus = frame.focus;
         self.list_page = frame.list_page;
+        self.anchor = frame.anchor;
         self.pressed_on = None;
         self.armed_delete = None;
         action
@@ -420,7 +476,8 @@ impl Menu {
                 return;
             }
             let offset = row.focus_offset.min(row.sectors.len() - 1);
-            self.list_page = offset / SECTORS_PER_PAGE;
+            // The page holding the sector depends on how many rows the canvas has room for.
+            self.list_page = offset / self.layout(model).page_size.max(1);
             let layout = self.layout(model);
             self.focus = layout.widget_for_item(offset).unwrap_or(0);
             return;
@@ -436,7 +493,32 @@ impl Menu {
         )
     }
 
+    /// Up / Down. Disabled rows are passed over when an enabled one lies further that way; with
+    /// none, focus still steps onto them so that they can be read.
     fn move_vertical(&mut self, model: &MenuModel, dir: i64) {
+        self.step_vertical(model, dir);
+        let layout = self.layout(model);
+        let disabled_row = |w: &Widget| !w.enabled && w.role != Role::Back;
+        if !layout.widgets.get(self.focus).is_some_and(disabled_row) {
+            return;
+        }
+        let mut probe = self.clone();
+        // Back ends the rows in both directions, so it ends the search.
+        for _ in 0..layout.item_count + layout.widgets.len() {
+            probe.step_vertical(model, dir);
+            let layout = probe.layout(model);
+            match layout.widgets.get(probe.focus) {
+                Some(w) if disabled_row(w) => {}
+                Some(w) if w.role != Role::Back => {
+                    *self = probe;
+                    return;
+                }
+                _ => return,
+            }
+        }
+    }
+
+    fn step_vertical(&mut self, model: &MenuModel, dir: i64) {
         let layout = self.layout(model);
         let count = layout.focusable_count();
         if count == 0 {
@@ -606,8 +688,10 @@ fn neighbour(layout: &PageLayout, from: usize, right: bool) -> Option<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::menu::canvas::MenuCanvas;
     use crate::menu::model::{LibraryEntry, SectorRow, WorldRow};
     use crate::menu::widgets::Label;
+    use crate::menu::widgets::SECTORS_PER_PAGE;
     use kinetix_core::i18n::Language;
 
     fn world(name: &str, unlocked: bool, sectors: usize, first: usize) -> WorldRow {
@@ -1675,5 +1759,62 @@ mod tests {
                 assert_eq!(action, MenuAction::StartDaily);
             }
         }
+    }
+
+    #[test]
+    fn a_short_touch_window_pages_by_its_room_and_keeps_the_focused_sector() {
+        let mut m = model();
+        m.worlds[0].focus_offset = 13;
+        m.canvas = MenuCanvas::new(667.0, 331.0, true);
+        let mut menu = Menu::new();
+        menu.update(&enter(), &m);
+        menu.update(&enter(), &m);
+        let short = menu.layout(&m);
+        assert!(short.page_size < SECTORS_PER_PAGE);
+        assert_eq!(menu.list_page(), 13 / short.page_size);
+        assert_eq!(short.widgets[menu.focus()].role, Role::Item(13));
+
+        // Down walks every sector in order, page after page.
+        for item in 14..m.worlds[0].sectors.len() {
+            menu.update(&down(), &m);
+            assert_eq!(menu.layout(&m).widgets[menu.focus()].role, Role::Item(item));
+        }
+
+        // A taller window holds more per page: focus stays on its sector.
+        let last = m.worlds[0].sectors.len() - 1;
+        for canvas in [MenuCanvas::default(), MenuCanvas::new(320.0, 454.0, true)] {
+            m.canvas = canvas;
+            menu.update(&input(), &m);
+            let layout = menu.layout(&m);
+            assert_eq!(layout.widgets[menu.focus()].role, Role::Item(last));
+        }
+    }
+
+    #[test]
+    fn up_and_down_pass_over_disabled_rows_when_an_enabled_one_follows() {
+        let mut m = model();
+        // Sectors 2 to 11 are locked, across a page break; 12 and later are open.
+        for sector in &mut m.worlds[0].sectors[2..12] {
+            sector.unlocked = false;
+        }
+        let mut menu = Menu::new();
+        menu.update(&enter(), &m);
+        menu.update(&enter(), &m);
+        let role = |menu: &Menu, m: &MenuModel| menu.layout(m).widgets[menu.focus()].role;
+        menu.update(&down(), &m);
+        assert_eq!(role(&menu, &m), Role::Item(1));
+        menu.update(&down(), &m);
+        assert_eq!(role(&menu, &m), Role::Item(12));
+        assert_eq!(menu.list_page(), 1);
+        menu.update(&up(), &m);
+        assert_eq!(role(&menu, &m), Role::Item(1));
+        assert_eq!(menu.list_page(), 0);
+
+        // Nothing open further down: the locked rows are walked one by one as before.
+        for sector in &mut m.worlds[0].sectors[2..] {
+            sector.unlocked = false;
+        }
+        menu.update(&down(), &m);
+        assert_eq!(role(&menu, &m), Role::Item(2));
     }
 }

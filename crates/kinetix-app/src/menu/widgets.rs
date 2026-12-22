@@ -420,6 +420,73 @@ pub fn fit_to_sizes(measure: impl Fn(u16) -> f32, preferred: u16, limit: f32) ->
     fallback
 }
 
+/// Side padding of a pill, never more than `PILL_PAD_SHARE` of its width.
+pub const PILL_PAD_X: f32 = 24.0;
+const PILL_PAD_SHARE: f32 = 0.08;
+/// Least room between a label and the value beside it.
+pub const PILL_VALUE_GAP: f32 = 20.0;
+/// A pill holds two lines when it is this many font sizes tall.
+const TWO_LINE_SIZES: f32 = 2.2;
+
+/// How the label (and value) of a plain pill share its room.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PillShape {
+    /// Everything on one line.
+    Line,
+    /// The value under its label.
+    Stacked,
+    /// A label alone, over two lines.
+    Wrapped,
+}
+
+/// Room for text inside a pill `width` wide.
+pub fn pill_inner_width(width: f32) -> f32 {
+    width - 2.0 * PILL_PAD_X.min(width * PILL_PAD_SHARE)
+}
+
+/// Shape and font size of a plain pill: one line while it fits at some menu size, else two lines
+/// when the pill is tall enough. `measure` gives the width of a text at a size.
+pub fn arrange_pill(
+    measure: impl Fn(&str, u16) -> f32,
+    label: &str,
+    value: Option<&str>,
+    preferred: u16,
+    (width, height): (f32, f32),
+) -> (PillShape, u16) {
+    let inner = pill_inner_width(width);
+    let smallest = MENU_FONT_SIZES[0];
+    let line =
+        |size: u16| measure(label, size) + value.map_or(0.0, |v| PILL_VALUE_GAP + measure(v, size));
+    let two_lines = height >= f32::from(smallest) * TWO_LINE_SIZES;
+    if line(smallest) <= inner || !two_lines {
+        return (PillShape::Line, fit_to_sizes(line, preferred, inner));
+    }
+    // The largest size the height allows for two lines.
+    let tallest = MENU_FONT_SIZES
+        .iter()
+        .copied()
+        .filter(|&s| s <= preferred && height >= f32::from(s) * TWO_LINE_SIZES)
+        .max()
+        .unwrap_or(smallest);
+    match value {
+        Some(value) => {
+            let widest = |s| measure(label, s).max(measure(value, s));
+            (PillShape::Stacked, fit_to_sizes(widest, tallest, inner))
+        }
+        None => {
+            let longest_word = |s| {
+                label
+                    .split_whitespace()
+                    .map(|word| measure(word, s))
+                    .fold(0.0, f32::max)
+            };
+            // Two lines hold about twice the width of one; words are not split.
+            let widest = |s| longest_word(s).max(measure(label, s) * 0.5);
+            (PillShape::Wrapped, fit_to_sizes(widest, tallest, inner))
+        }
+    }
+}
+
 /// Builds the layout of `page` on `model.canvas`. `list_page` is clamped to the valid range.
 pub fn page_layout(page: PageId, model: &MenuModel, list_page: usize) -> PageLayout {
     let mut layout = PageLayout {
