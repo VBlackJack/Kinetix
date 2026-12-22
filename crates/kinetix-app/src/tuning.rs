@@ -286,12 +286,8 @@ pub const MALUS_EDGE_COLOR: [u8; 4] = [255, 65, 75, 255];
 pub const SHIELD_MAX_ALPHA: f32 = 0.85;
 
 // ---- Boss ----
-pub const BOSS_NAME_SIZE: u16 = 24;
-pub const BOSS_NAME_SIZE_MIN: u16 = 16;
 /// Distance from the boss hitbox up to the top of its health bar, and the bar height.
 pub const BOSS_BAR_GAP: f32 = 16.0;
-/// Highest the health bar may climb, so the name stays clear of the HUD bar.
-pub const BOSS_BAR_MIN_Y: f32 = 98.0;
 /// Width of a boss sprite relative to the hitbox.
 pub const BOSS_SPRITE_SCALE: f32 = 1.15;
 /// Positions of the guns (across) and of the core and muzzles (down) within a sprite.
@@ -301,9 +297,12 @@ pub const BOSS_SPRITE_CORE_Y: f32 = 0.47;
 pub const BOSS_SPRITE_GUN_Y: f32 = 0.86;
 pub const BOSS_GLOW_CORE_RADIUS: f32 = 30.0;
 pub const BOSS_GLOW_GUN_RADIUS: f32 = 16.0;
+/// Smallest size a boss name may take; only the check of the level pack names reads it.
+#[cfg(test)]
+pub const BOSS_NAME_SIZE_MIN: u16 = 16;
 pub const BOSS_BAR_H: f32 = 10.0;
-/// Gap between the name baseline and the health bar.
-pub const BOSS_NAME_GAP: f32 = 8.0;
+/// Room the health bar keeps from the arena frame, border and quarter marks included.
+pub const BOSS_BAR_WALL_MARGIN: f32 = 8.0;
 pub const BOSS_BAR_BG_COLOR: [u8; 4] = [30, 32, 48, 235];
 pub const BOSS_EDGE_W: f32 = 2.5;
 /// Opacity of a boss that is barely present.
@@ -325,12 +324,6 @@ pub const ARMOUR_NOTCH: f32 = 9.0;
 pub const ART_PARALLAX_ZOOM: f32 = 1.06;
 /// Only one star in this many is drawn over a painted background.
 pub const ART_STAR_STRIDE: usize = 3;
-/// Veil over the top of a painting: height as a share of the arena, peak opacity and steps.
-pub const ART_TOP_SHADE_RATIO: f32 = 0.34;
-pub const ART_TOP_SHADE_ALPHA: f32 = 0.28;
-pub const ART_TOP_SHADE_STEPS: usize = 24;
-/// Distance over which the arena veil fades out above and below the arena.
-pub const ART_VEIL_FEATHER: f32 = 220.0;
 pub const ART_GRID_ALPHA_SCALE: f32 = 0.3;
 pub const HAZARD_RIM_COLOR: Color = Color::new(0.0, 0.0, 0.0, 0.6);
 

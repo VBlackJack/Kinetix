@@ -54,6 +54,25 @@ pub(crate) struct CardMedals {
     pub(crate) owned: Medals,
 }
 
+impl ResultCard {
+    /// What the card may show: a lost board wins no medal and sets no record, so only the medals
+    /// held before the run look earned.
+    fn shown(self, victory: bool) -> Self {
+        if victory {
+            return self;
+        }
+        Self {
+            medals: self.medals.map(|medals| CardMedals {
+                won_now: Medals::default(),
+                ..medals
+            }),
+            new_time_record: false,
+            new_score_record: false,
+            ..self
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MedalState {
     WonNow,
@@ -123,8 +142,7 @@ struct Stat {
     record: bool,
 }
 
-fn stats(ctx: &HudContext) -> Vec<Stat> {
-    let card = &ctx.card;
+fn stats(ctx: &HudContext, card: &ResultCard) -> Vec<Stat> {
     let mut list = Vec::new();
     let mut push = |label, value, record| {
         list.push(Stat {
@@ -241,7 +259,8 @@ pub(super) fn draw_end_screen(ctx: &HudContext, bounds: Rect, style: &CardStyle)
         ctx.input,
     ));
     let next_lines = wrap_text(next, inner, |s| text_width(font, s, style.line));
-    let stats = stats(ctx);
+    let card = ctx.card.shown(victory);
+    let stats = stats(ctx, &card);
     let columns = if inner / stats.len() as f32 >= style.cell_w {
         stats.len()
     } else {
@@ -252,7 +271,7 @@ pub(super) fn draw_end_screen(ctx: &HudContext, bounds: Rect, style: &CardStyle)
         + line_h(style.value)
         + if record_row { line_h(style.label) } else { 0.0 };
     let rows = stats.len().div_ceil(columns.max(1));
-    let medals = ctx.card.medals.map(medal_states);
+    let medals = card.medals.map(medal_states);
     let medals_h = match medals {
         Some(_) => style.medal_r * 2.5 + 2.0 * line_h(style.label) + style.gap,
         None => 0.0,
@@ -375,6 +394,37 @@ mod tests {
         assert_eq!(
             medal_states(CardMedals { won_now, owned }),
             [MedalState::Owned, MedalState::WonNow, MedalState::Missing]
+        );
+    }
+
+    #[test]
+    fn a_game_over_card_shows_nothing_as_won_by_the_run() {
+        let all = Medals {
+            cleared: true,
+            flawless: true,
+            fast: true,
+        };
+        let owned = Medals {
+            cleared: true,
+            ..Medals::default()
+        };
+        let card = ResultCard {
+            points: Some(100),
+            medals: Some(CardMedals {
+                won_now: all,
+                owned,
+            }),
+            new_time_record: true,
+            new_score_record: true,
+            ..ResultCard::default()
+        };
+        assert_eq!(card.shown(true), card);
+        let lost = card.shown(false);
+        assert!(!lost.new_score_record && !lost.new_time_record);
+        assert_eq!(lost.points, Some(100));
+        assert_eq!(
+            lost.medals.map(medal_states),
+            Some([MedalState::Owned, MedalState::Missing, MedalState::Missing])
         );
     }
 }

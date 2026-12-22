@@ -14,14 +14,13 @@
  * limitations under the License.
  */
 
-//! The boss: the sprite of its world (or a drawn silhouette while there is none), its name and
-//! its health bar.
+//! The boss: the sprite of its world (or a drawn silhouette while there is none), and its health bar.
 
+use super::rgba;
 use super::world::BossShape;
-use super::{rgba, txt};
 use crate::tuning::*;
-use crate::vfx::{draw_rounded_rect, fit_font_size};
-use kinetix_core::config::ThemeDef;
+use crate::vfx::draw_rounded_rect;
+use kinetix_core::config::{ArenaConfig, ThemeDef};
 use kinetix_core::physics::{BossEntity, BOSS_SOLID_PRESENCE};
 use macroquad::prelude::*;
 
@@ -381,9 +380,8 @@ pub(crate) struct BossView<'a> {
     pub(crate) shape: BossShape,
     pub(crate) sprite: Option<&'a Texture2D>,
     pub(crate) additive: &'a Material,
-    pub(crate) name: &'a str,
+    pub(crate) arena: &'a ArenaConfig,
     pub(crate) theme: &'a ThemeDef,
-    pub(crate) font: &'a Font,
     pub(crate) time: f32,
 }
 
@@ -393,9 +391,8 @@ pub(crate) fn draw_boss(view: &BossView) {
         shape,
         sprite,
         additive,
-        name,
+        arena,
         theme,
-        font,
         time,
     } = *view;
     let stance = boss_stance(boss);
@@ -454,38 +451,41 @@ pub(crate) fn draw_boss(view: &BossView) {
         }
     }
 
-    // Health bar with a mark at each quarter.
-    let bar_y = (top - BOSS_BAR_GAP).max(BOSS_BAR_MIN_Y);
-    let bar = Rect::new(area.x, bar_y, area.w, BOSS_BAR_H);
+    // Health bar with a mark at each quarter, fading with the boss.
+    let bar = health_bar_rect(area, top, arena);
+    let frame = rgba(BOSS_BAR_BG_COLOR);
     draw_rectangle(
         bar.x - 2.0,
         bar.y - 2.0,
         bar.w + 4.0,
         bar.h + 4.0,
-        rgba(BOSS_BAR_BG_COLOR),
+        faded(frame, frame.a * alpha),
     );
     let ratio = boss.hp as f32 / boss.max_hp.max(1) as f32;
     draw_rectangle(bar.x, bar.y, bar.w * ratio, bar.h, lit(accent));
     for quarter in 1..4 {
         let x = bar.x + bar.w * quarter as f32 * 0.25;
-        draw_line(x, bar.y - 3.0, x, bar.y + bar.h + 3.0, 3.0, WHITE);
+        draw_line(
+            x,
+            bar.y - 3.0,
+            x,
+            bar.y + bar.h + 3.0,
+            3.0,
+            faded(WHITE, alpha),
+        );
     }
+}
 
-    let size = fit_font_size(
-        |s| measure_text(name, Some(font), s, 1.0).width,
-        BOSS_NAME_SIZE,
-        BOSS_NAME_SIZE_MIN,
-        boss.w,
-    );
-    let width = measure_text(name, Some(font), size, 1.0).width;
-    txt(
-        font,
-        name,
-        area.x + (area.w - width) * 0.5,
-        bar.y - BOSS_NAME_GAP,
-        size,
-        WHITE,
-    );
+/// Health bar above what is drawn of the boss (`top`), always inside the arena frame.
+fn health_bar_rect(hitbox: Rect, top: f32, arena: &ArenaConfig) -> Rect {
+    let min_x = arena.wall_side + BOSS_BAR_WALL_MARGIN;
+    let max_x = arena.width - arena.wall_side - BOSS_BAR_WALL_MARGIN - hitbox.w;
+    Rect::new(
+        hitbox.x.clamp(min_x, max_x.max(min_x)),
+        (top - BOSS_BAR_GAP).max(arena.wall_top + BOSS_BAR_WALL_MARGIN),
+        hitbox.w,
+        BOSS_BAR_H,
+    )
 }
 
 #[cfg(test)]
@@ -515,6 +515,23 @@ mod tests {
         // The guns drawn in the sprites sit over the turrets of the engine.
         for (gun, turret) in [(BOSS_GUN_LEFT, 0.25), (BOSS_GUN_RIGHT, 0.75)] {
             assert!((r.x + r.w * gun - (hitbox.x + hitbox.w * turret)).abs() < 3.0);
+        }
+    }
+
+    #[test]
+    fn the_health_bar_stays_inside_the_arena() {
+        let arena = ArenaConfig {
+            width: 1920.0,
+            height: 1080.0,
+            wall_top: 74.0,
+            wall_side: 48.0,
+            paddle_y: 1000.0,
+        };
+        for x in [-50.0, 48.0, 800.0, 1900.0] {
+            let hitbox = Rect::new(x, 80.0, 230.0, 48.0);
+            let bar = health_bar_rect(hitbox, 63.0, &arena);
+            assert!(bar.x >= arena.wall_side && bar.x + bar.w <= arena.width - arena.wall_side);
+            assert!(bar.y - 3.0 > arena.wall_top);
         }
     }
 

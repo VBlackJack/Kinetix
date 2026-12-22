@@ -25,10 +25,42 @@ use kinetix_core::config::ThemeDef;
 use kinetix_core::physics::GameWorld;
 use macroquad::prelude::*;
 
+#[cfg(not(target_arch = "wasm32"))]
+macro_rules! embedded {
+    ($name:literal) => {
+        (
+            $name,
+            include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../assets/art/",
+                $name
+            )) as &[u8],
+        )
+    };
+}
+
 /// Art files compiled into the native build (the web build downloads them from `art/`). Keep in
 /// step with `assets/art/`: a test compares both.
 #[cfg(not(target_arch = "wasm32"))]
-const EMBEDDED_ART: &[(&str, &[u8])] = &[];
+const EMBEDDED_ART: &[(&str, &[u8])] = &[
+    embedded!("title.png"),
+    embedded!("world1.png"),
+    embedded!("world2.png"),
+    embedded!("world3.png"),
+    embedded!("world4.png"),
+    embedded!("world5.png"),
+    embedded!("world6.png"),
+    embedded!("world7.png"),
+    embedded!("world8.png"),
+    embedded!("boss1.png"),
+    embedded!("boss2.png"),
+    embedded!("boss3.png"),
+    embedded!("boss4.png"),
+    embedded!("boss5.png"),
+    embedded!("boss6.png"),
+    embedded!("boss7.png"),
+    embedded!("boss8.png"),
+];
 
 enum SlotState {
     Loading(Pending),
@@ -203,37 +235,6 @@ pub(crate) fn cover_source(
     )
 }
 
-/// Extra veil over the bright top edge of the paintings, fading out downwards.
-fn draw_top_shade(width: f32, height: f32) {
-    let band = height / ART_TOP_SHADE_STEPS as f32;
-    for i in 0..ART_TOP_SHADE_STEPS {
-        let fade = 1.0 - i as f32 / ART_TOP_SHADE_STEPS as f32;
-        draw_rectangle(
-            0.0,
-            i as f32 * band,
-            width,
-            band,
-            Color::new(0.0, 0.0, 0.0, ART_TOP_SHADE_ALPHA * fade),
-        );
-    }
-}
-
-/// Softens an edge of the arena veil: from `from` it fades out over `reach` (negative: upwards).
-fn draw_veil_fade(width: f32, from: f32, reach: f32, alpha: f32) {
-    let band = reach / ART_TOP_SHADE_STEPS as f32;
-    for i in 0..ART_TOP_SHADE_STEPS {
-        let fade = 1.0 - (i as f32 + 0.5) / ART_TOP_SHADE_STEPS as f32;
-        let y = from + i as f32 * band;
-        draw_rectangle(
-            0.0,
-            y.min(y + band),
-            width,
-            band.abs(),
-            Color::new(0.0, 0.0, 0.0, alpha * fade),
-        );
-    }
-}
-
 pub(crate) struct Backdrop<'a> {
     pub(crate) world: &'a GameWorld,
     pub(crate) theme: &'a ThemeDef,
@@ -285,21 +286,14 @@ pub(crate) fn draw_backdrop(ctx: &Backdrop) {
                 ..Default::default()
             },
         );
-        if art.scene == Some(ArtScene::Title) {
-            // No playfield on the title: an even veil, with no visible edge.
-            draw_rectangle(
-                view.x,
-                view.y,
-                view.w,
-                view.h,
-                Color::new(0.0, 0.0, 0.0, dim),
-            );
-        } else {
-            draw_rectangle(0.0, 0.0, w, h, Color::new(0.0, 0.0, 0.0, dim));
-            draw_veil_fade(w, 0.0, -ART_VEIL_FEATHER, dim);
-            draw_veil_fade(w, h, ART_VEIL_FEATHER, dim);
-            draw_top_shade(w, h * ART_TOP_SHADE_RATIO);
-        }
+        // One even veil over the whole window: no edge, and nothing else darkens the painting.
+        draw_rectangle(
+            view.x,
+            view.y,
+            view.w,
+            view.h,
+            Color::new(0.0, 0.0, 0.0, dim),
+        );
         starfield.draw(world.paddle_x, w, view, time, acc, ART_STAR_STRIDE);
         return;
     }

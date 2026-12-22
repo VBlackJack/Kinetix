@@ -1064,6 +1064,14 @@ async fn main() {
         let dim = Color::new(0.0, 0.0, 0.0, LETTERBOX_DIM_ALPHA);
         let arena_px_w = arena_w * view_scale;
         let right_bar_x = view_ox + arena_px_w;
+        // A painting carries its own veil, so it is not dimmed a second time in play. Menus and
+        // end screens darken the arena, so the bars keep their dim there.
+        let playing = screen != AppScreen::TitleMenu && world.status == SessionStatus::Playing;
+        let dim = if backdrop_art.painted() && playing {
+            Color::new(0.0, 0.0, 0.0, 0.0)
+        } else {
+            dim
+        };
         draw_rectangle(0.0, 0.0, view_ox.max(0.0), sh, dim);
         draw_rectangle(right_bar_x, 0.0, (sw - right_bar_x).max(0.0), sh, dim);
         draw_rectangle(view_ox, 0.0, arena_px_w, view_oy.max(0.0), dim);
@@ -1115,9 +1123,8 @@ async fn main() {
                     .map_or(BossShape::Warden, |def| def.boss),
                 sprite: backdrop_art.boss_sprite(),
                 additive: &add_mat,
-                name: boss_display_name(level_name, i18n.t("hud.boss")),
+                arena: &config.arena,
                 theme,
-                font: &ui_font,
                 time,
             });
         }
