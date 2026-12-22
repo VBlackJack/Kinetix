@@ -4,7 +4,7 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-22
 
 ### Added
 - Sound in the Windows build: the same effects and music as the web build, synthesized by the game with no audio file. The macOS and Linux builds stay silent.
