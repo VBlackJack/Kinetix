@@ -16,6 +16,10 @@
 
 //! The builder of every page, for the desktop space and the compact ones.
 
+use std::sync::OnceLock;
+
+use serde_json::Value;
+
 use super::canvas::{CanvasProfile, MIN_GAP_CSS, MIN_TAP_CSS};
 use super::model::{MenuAction, MenuModel, VOLUME_MAX, VOLUME_STEP};
 use super::widgets::{
@@ -29,6 +33,56 @@ use crate::records::Medals;
 
 /// Digits of the high score shown on the Home page.
 const HIGH_SCORE_DIGITS: usize = 7;
+
+/// The theme colours that make the stripe of each look, as JSON pointers into its theme.
+const STRIPES: [(&str, [&str; 2]); 8] = [
+    ("cyber_neon", ["/border_color", "/paddle_accent"]),
+    ("hologram_matrix", ["/border_color", "/border_color"]),
+    ("industrial_forge", ["/text_accent", "/text_accent"]),
+    ("arctic_cryo", ["/border_color", "/border_color"]),
+    ("solar_magma", ["/brick_palette/0", "/brick_palette/0"]),
+    ("crystal_prism", ["/border_color", "/border_color"]),
+    ("synth_sunset", ["/border_color", "/paddle_accent"]),
+    ("retro_arcade", ["/border_color", "/paddle_core"]),
+];
+const WORLDS_CONFIG: &str = include_str!("../../../../assets/config/worlds.json");
+const THEMES_CONFIG: &str = include_str!("../../../../assets/config/themes.json");
+
+/// Stripe colours of every world, in campaign order.
+fn world_stripes() -> &'static [[[u8; 4]; 2]] {
+    static STRIPE_CACHE: OnceLock<Vec<[[u8; 4]; 2]>> = OnceLock::new();
+    STRIPE_CACHE.get_or_init(|| read_stripes(WORLDS_CONFIG, THEMES_CONFIG).unwrap_or_default())
+}
+
+fn read_stripes(worlds: &str, themes: &str) -> Option<Vec<[[u8; 4]; 2]>> {
+    let worlds: Value = serde_json::from_str(worlds).ok()?;
+    let themes: Value = serde_json::from_str(themes).ok()?;
+    let themes = themes.get("themes")?.as_array()?;
+    worlds
+        .get("worlds")?
+        .as_array()?
+        .iter()
+        .map(|world| {
+            let renderer = world.get("renderer")?.as_str()?;
+            let theme = themes
+                .iter()
+                .find(|t| t.get("id").and_then(Value::as_str) == Some(renderer))?;
+            let (_, pointers) = STRIPES.iter().find(|(id, _)| *id == renderer)?;
+            let colour = |pointer: &str| {
+                serde_json::from_value::<[u8; 4]>(theme.pointer(pointer)?.clone()).ok()
+            };
+            Some([colour(pointers[0])?, colour(pointers[1])?])
+        })
+        .collect()
+}
+
+/// Stripe of the world at `item` of the chapter list, or `fallback` for one without a look.
+fn world_stripe(item: usize, fallback: [u8; 4]) -> [[u8; 4]; 2] {
+    world_stripes()
+        .get(item)
+        .copied()
+        .unwrap_or([fallback, fallback])
+}
 
 // ---- Desktop space -----------------------------------------------------------------------------
 
@@ -70,6 +124,7 @@ const STRIP_BUTTON_W: f32 = 230.0;
 const STRIP_H: f32 = 124.0;
 /// Height the next trail line and its bar add to a progress strip.
 const STRIP_TRAIL_H: f32 = 52.0;
+const STRIP_TRAIL_LINE_H: f32 = 28.0;
 /// Widest a column of buttons gets on a compact canvas.
 const COMPACT_COLUMN_MAX_W: f32 = 640.0;
 
@@ -441,7 +496,7 @@ fn home_desktop(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
         0.0
     };
     let rows_h = entries.len() as f32 * (HOME_ROW_H + HOME_GAP) - HOME_GAP;
-    let strip_h = strip_height(model, STRIP_H);
+    let strip_h = strip_height(model, space, STRIP_H);
     let top = ((space.h - (LOGO_H + primary_h + rows_h + HOME_GAP + strip_h)) * 0.5).max(0.0);
     logo(
         layout,
@@ -523,7 +578,7 @@ fn home_landscape(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
     } else {
         stacked_button_h(space) + gap
     };
-    let strip_h = strip_height(model, STRIP_H.max(space.tap + 2.0 * gap)) + button_h;
+    let strip_h = strip_height(model, space, STRIP_H.max(space.tap + 2.0 * gap)) + button_h;
     let area = UiRect::new(
         space.w - MARGIN - strip_w,
         space.h - MARGIN - strip_h,
@@ -540,7 +595,7 @@ fn home_portrait(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
     let gap = space.gap;
     let column = narrowed(space.content, COMPACT_COLUMN_MAX_W);
     let entries = home_entries(model);
-    let strip_h = strip_height(model, STRIP_H.max(space.tap + 2.0 * gap));
+    let strip_h = strip_height(model, space, STRIP_H.max(space.tap + 2.0 * gap));
     let primary_h = if model.continue_target.is_some() {
         PRIMARY_H.max(space.tap)
     } else {
@@ -660,11 +715,18 @@ fn stacked_button_h(space: &Space) -> f32 {
 }
 
 /// Height of a progress strip whose medal lines take `lines_h`.
-fn strip_height(model: &MenuModel, lines_h: f32) -> f32 {
+fn strip_height(model: &MenuModel, space: &Space, lines_h: f32) -> f32 {
     match model.progress.next_trail {
+        Some(_) if splits_trail_line(space) => lines_h + STRIP_TRAIL_H + STRIP_TRAIL_LINE_H,
         Some(_) => lines_h + STRIP_TRAIL_H,
         None => lines_h,
     }
+}
+
+/// A landscape strip is half of a low canvas wide: the next trail and its medal count take a line
+/// each.
+fn splits_trail_line(space: &Space) -> bool {
+    space.profile == CanvasProfile::CompactLandscape
 }
 
 fn progress_strip(
@@ -688,7 +750,7 @@ fn progress_strip(
     };
     let x = area.x + PAD;
     let w = area.w - 2.0 * PAD - button_w;
-    let trail_h = strip_height(model, 0.0);
+    let trail_h = strip_height(model, space, 0.0);
     let lines_h = area.h - trail_h - below_h;
     let line_h = lines_h / 3.0;
     let at = |row: f32| area.y + line_h * row + line_h * 0.5 + SIZE_CONTROLS as f32 * 0.35;
@@ -722,24 +784,36 @@ fn progress_strip(
     if let Some(trail) = &model.progress.next_trail {
         let top = area.y + lines_h;
         let inner_w = area.w - 2.0 * PAD;
-        layout.texts.push(text(
-            Label::Template {
-                key: "menu.home.progress.next_trail",
-                args: vec![
-                    ("name", trail.name.clone()),
-                    ("have", trail.have.to_string()),
-                    ("need", trail.need.to_string()),
-                ],
-            },
-            x,
-            top + SIZE_CONTROLS as f32,
-            SIZE_CONTROLS,
-            Align::Left,
-            Tone::Primary,
-            inner_w,
-        ));
+        let count = vec![
+            ("have", trail.have.to_string()),
+            ("need", trail.need.to_string()),
+        ];
+        let name = ("name", trail.name.clone());
+        let lines = if splits_trail_line(space) {
+            vec![
+                ("menu.home.progress.next_trail_name", vec![name]),
+                ("menu.home.progress.next_trail_count", count),
+            ]
+        } else {
+            let mut args = vec![name];
+            args.extend(count);
+            vec![("menu.home.progress.next_trail", args)]
+        };
+        let mut baseline = top + SIZE_CONTROLS as f32 - STRIP_TRAIL_LINE_H;
+        for (key, args) in lines {
+            baseline += STRIP_TRAIL_LINE_H;
+            layout.texts.push(text(
+                Label::Template { key, args },
+                x,
+                baseline,
+                SIZE_CONTROLS,
+                Align::Left,
+                Tone::Primary,
+                inner_w,
+            ));
+        }
         layout.decor.push(Decor::Bar {
-            rect: UiRect::new(x, top + SIZE_CONTROLS as f32 + 12.0, inner_w, BAR_H),
+            rect: UiRect::new(x, baseline + 12.0, inner_w, BAR_H),
             frac: trail.have as f32 / trail.need.max(1) as f32,
         });
     }
@@ -1077,7 +1151,7 @@ fn build_chapters(layout: &mut PageLayout, space: &Space, model: &MenuModel, lis
             medals: extra
                 .filter(|e| e.medals_available > 0)
                 .map(|e| (e.medals_won, e.medals_available)),
-            band: extra.map_or([0; 4], |e| e.band),
+            stripe: world_stripe(item, extra.map_or([0; 4], |e| e.band)),
         });
         layout.widgets.push(w);
     }
@@ -1489,35 +1563,246 @@ fn build_options(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
     layout.widgets.extend(steps);
 }
 
+/// Heading of a group of the desktop controls table and its rows.
+struct ControlGroup {
+    title: &'static str,
+    rows: &'static [ControlRow],
+}
+
+struct ControlRow {
+    /// Entry of `CONTROLS_KEYS` that the row explains; it is listed only when that one is.
+    source: &'static str,
+    caps: &'static [Cap],
+    action: &'static str,
+}
+
+/// A key cap: a localised word, or the name printed on the key in every language.
+#[derive(Clone, Copy)]
+enum Cap {
+    Word(&'static str),
+    Name(&'static str),
+}
+
+const fn row(source: &'static str, caps: &'static [Cap], action: &'static str) -> ControlRow {
+    ControlRow {
+        source,
+        caps,
+        action,
+    }
+}
+
+const CONTROL_GROUPS: &[ControlGroup] = &[
+    ControlGroup {
+        title: "menu.controls.group.play",
+        rows: &[
+            row(
+                "controls.launch_hint",
+                &[
+                    Cap::Word("menu.controls.key.space"),
+                    Cap::Word("menu.controls.key.left_click"),
+                ],
+                "menu.controls.action.launch",
+            ),
+            row(
+                "controls.launch_hint",
+                &[
+                    Cap::Word("menu.controls.key.shift"),
+                    Cap::Word("menu.controls.key.right_click"),
+                ],
+                "menu.controls.action.vortex",
+            ),
+            row(
+                "controls.pause_hint",
+                &[Cap::Name("P"), Cap::Word("menu.controls.key.esc")],
+                "menu.controls.action.pause",
+            ),
+            row(
+                "controls.restart_hint",
+                &[Cap::Name("R")],
+                "menu.controls.action.restart",
+            ),
+            row(
+                "controls.launch_hint",
+                &[Cap::Name("Tab")],
+                "menu.controls.action.title_menu",
+            ),
+        ],
+    },
+    ControlGroup {
+        title: "menu.controls.group.display",
+        rows: &[
+            row(
+                "controls.mute_hint",
+                &[Cap::Name("M")],
+                "menu.controls.action.sounds",
+            ),
+            row(
+                "controls.mute_hint",
+                &[Cap::Name("B")],
+                "menu.controls.action.music",
+            ),
+            row(
+                "controls.theme_hint",
+                &[Cap::Name("F1")],
+                "menu.controls.action.theme",
+            ),
+            row(
+                "controls.lang_hint",
+                &[Cap::Name("F2")],
+                "menu.controls.action.language",
+            ),
+            row(
+                "controls.motion_hint",
+                &[Cap::Name("F6")],
+                "menu.controls.action.motion",
+            ),
+        ],
+    },
+    ControlGroup {
+        title: "menu.controls.group.tools",
+        rows: &[
+            row(
+                "controls.editor_hint",
+                &[Cap::Name("F4")],
+                "menu.controls.action.editor",
+            ),
+            row(
+                "controls.level_hint",
+                &[Cap::Name("F3")],
+                "menu.controls.action.next_sector",
+            ),
+        ],
+    },
+];
+
+const TABLE_LINE_MAX_H: f32 = 46.0;
+const TABLE_MAX_W: f32 = 940.0;
+const TABLE_GUTTER: f32 = 22.0;
+/// Share of the table width given to the key caps.
+const CAPS_SHARE: f32 = 0.42;
+const CAPS_SHARE_PORTRAIT: f32 = 0.5;
+/// Side by side tables: the width of the first one (two caps a row) and the caps share of each.
+const SPLIT_FIRST_SHARE: f32 = 0.57;
+const SPLIT_CAPS_SHARES: [f32; 2] = [0.56, 0.18];
+/// Height of a key cap, as a share of its line.
+const CAP_H_SHARE: f32 = 0.84;
+/// Extra room above a group heading, in lines.
+const GROUP_SPACING: f32 = 0.35;
+
+/// The desktop controls: key caps on the left, the action on the right, by group. A wide and low
+/// canvas shows the groups in two tables side by side.
+fn controls_table(layout: &mut PageLayout, space: &Space) {
+    let listed: Vec<&str> = listed_controls(LEVEL_CHEAT_ENABLED).collect();
+    let split = space.profile == CanvasProfile::CompactLandscape;
+    let tables: &[&[ControlGroup]] = if split {
+        &[CONTROL_GROUPS.split_at(1).0, CONTROL_GROUPS.split_at(1).1]
+    } else {
+        &[CONTROL_GROUPS]
+    };
+    let lines = |groups: &[ControlGroup]| -> f32 {
+        let rows: usize = groups
+            .iter()
+            .map(|g| 1 + g.rows.iter().filter(|r| listed.contains(&r.source)).count())
+            .sum();
+        rows as f32 + GROUP_SPACING * groups.len().saturating_sub(1) as f32
+    };
+    let area = space.content;
+    let tallest = tables.iter().map(|t| lines(t)).fold(1.0, f32::max);
+    let line_h = (area.h / tallest).min(TABLE_LINE_MAX_H);
+    let size = if line_h >= TABLE_LINE_MAX_H * 0.8 {
+        SIZE_CONTROLS
+    } else {
+        SIZE_SMALL.min(SIZE_CONTROLS)
+    };
+    // Left edge and width of the slot of a table, and the caps share inside it.
+    let slot = |column: usize| -> (f32, f32, f32) {
+        let first_w = area.w * SPLIT_FIRST_SHARE;
+        match (split, column) {
+            (true, 0) => (area.x, first_w, SPLIT_CAPS_SHARES[0]),
+            (true, _) => (area.x + first_w, area.w - first_w, SPLIT_CAPS_SHARES[1]),
+            (false, _) if space.portrait() => (area.x, area.w, CAPS_SHARE_PORTRAIT),
+            (false, _) => (area.x, area.w, CAPS_SHARE),
+        }
+    };
+    let top = area.y + (area.h - line_h * tallest) * 0.5;
+    for (column, groups) in tables.iter().enumerate() {
+        let (slot_x, slot_w, share) = slot(column);
+        let table_w = (slot_w - TABLE_GUTTER).min(TABLE_MAX_W);
+        let caps_w = table_w * share;
+        let action_w = table_w - caps_w - TABLE_GUTTER;
+        let left = slot_x + (slot_w - table_w) * 0.5;
+        let right = left + caps_w;
+        let action_x = right + TABLE_GUTTER;
+        let mut y = top;
+        for (i, group) in groups.iter().enumerate() {
+            if i > 0 {
+                y += line_h * GROUP_SPACING;
+            }
+            layout.texts.push(text(
+                Label::Key(group.title),
+                action_x,
+                y + line_h * 0.5 + f32::from(size) * 0.35,
+                size,
+                Align::Left,
+                Tone::Accent,
+                action_w,
+            ));
+            y += line_h;
+            for entry in group.rows.iter().filter(|r| listed.contains(&r.source)) {
+                let cy = y + line_h * 0.5;
+                layout.decor.push(Decor::Keys {
+                    right,
+                    cy,
+                    h: line_h * CAP_H_SHARE,
+                    max_w: caps_w,
+                    size,
+                    caps: entry
+                        .caps
+                        .iter()
+                        .map(|cap| match *cap {
+                            Cap::Word(key) => Label::Key(key),
+                            Cap::Name(name) => Label::Text(name.to_owned()),
+                        })
+                        .collect(),
+                });
+                layout.texts.push(text(
+                    Label::Key(entry.action),
+                    action_x,
+                    cy + f32::from(size) * 0.35,
+                    size,
+                    Align::Left,
+                    Tone::Primary,
+                    action_w,
+                ));
+                y += line_h;
+            }
+        }
+    }
+}
+
 fn build_controls(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
-    const LINE_MAX_H: f32 = 56.0;
     const TOUCH_LINE_MAX_H: f32 = 110.0;
     desktop_panel(layout, space);
     header(layout, space, Label::Key("menu.controls.title"), None);
-    let (keys, max_h): (Vec<&'static str>, f32) = if model.touch {
-        (TOUCH_HELP_KEYS.to_vec(), TOUCH_LINE_MAX_H)
+    if model.touch {
+        let area = space.content;
+        let line_h = (area.h / TOUCH_HELP_KEYS.len() as f32).min(TOUCH_LINE_MAX_H);
+        let top = area.y + (area.h - line_h * TOUCH_HELP_KEYS.len() as f32) * 0.5;
+        for (i, &key) in TOUCH_HELP_KEYS.iter().enumerate() {
+            let mut item = text(
+                Label::Key(key),
+                space.center_x(),
+                top + (i as f32 + 0.5) * line_h + SIZE_CONTROLS as f32 * 0.35,
+                SIZE_SMALL,
+                Align::Center,
+                Tone::Primary,
+                area.w,
+            );
+            item.lines = 2;
+            layout.texts.push(item);
+        }
     } else {
-        (listed_controls(LEVEL_CHEAT_ENABLED).collect(), LINE_MAX_H)
-    };
-    let area = space.content;
-    let line_h = (area.h / keys.len() as f32).min(max_h);
-    let top = area.y + (area.h - line_h * keys.len() as f32) * 0.5;
-    for (i, key) in keys.into_iter().enumerate() {
-        let mut item = text(
-            Label::Key(key),
-            space.center_x(),
-            top + (i as f32 + 0.5) * line_h + SIZE_CONTROLS as f32 * 0.35,
-            if model.touch {
-                SIZE_SMALL
-            } else {
-                SIZE_CONTROLS
-            },
-            Align::Center,
-            Tone::Primary,
-            area.w,
-        );
-        item.lines = 2;
-        layout.texts.push(item);
+        controls_table(layout, space);
     }
     layout.widgets.push(back_widget(space));
 }
@@ -1818,6 +2103,49 @@ mod tests {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn every_world_has_its_own_stripe() {
+        let worlds: Value = serde_json::from_str(WORLDS_CONFIG).unwrap();
+        let stripes = world_stripes();
+        assert_eq!(stripes.len(), worlds["worlds"].as_array().unwrap().len());
+        for (i, a) in stripes.iter().enumerate() {
+            for b in &stripes[i + 1..] {
+                assert_ne!(a, b, "world {}", i + 1);
+            }
+        }
+    }
+
+    #[test]
+    fn the_controls_table_explains_every_listed_control_in_both_languages() {
+        let rows = || CONTROL_GROUPS.iter().flat_map(|g| g.rows.iter());
+        for source in listed_controls(true) {
+            // The laser line is the launch line while the lasers are on: one row says both.
+            let explained = source == "controls.laser_hint" || rows().any(|r| r.source == source);
+            assert!(explained, "{source}");
+        }
+        let words = rows()
+            .flat_map(|r| r.caps.iter())
+            .filter_map(|cap| match cap {
+                Cap::Word(key) => Some(*key),
+                Cap::Name(_) => None,
+            })
+            .chain(rows().map(|r| r.action))
+            .chain(CONTROL_GROUPS.iter().map(|g| g.title));
+        for raw in [
+            include_str!("../../../../assets/locales/en.json"),
+            include_str!("../../../../assets/locales/fr.json"),
+        ] {
+            let catalog: Value = serde_json::from_str(raw).unwrap();
+            for key in words.clone() {
+                let pointer = format!("/{}", key.replace('.', "/"));
+                assert!(
+                    catalog.pointer(&pointer).is_some_and(Value::is_string),
+                    "{key}"
+                );
             }
         }
     }

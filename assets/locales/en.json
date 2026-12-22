@@ -24,7 +24,9 @@
       },
       "continue_line": "Sector {number} - {name}",
       "progress": {
-        "next_trail": "NEXT TRAIL: {name} ({have}/{need})"
+        "next_trail": "NEXT TRAIL: {name} ({have}/{need} medals)",
+        "next_trail_name": "NEXT TRAIL: {name}",
+        "next_trail_count": "{have}/{need} medals"
       }
     },
     "common": {
@@ -70,7 +72,33 @@
       }
     },
     "controls": {
-      "title": "CONTROLS"
+      "title": "CONTROLS",
+      "group": {
+        "play": "PLAY",
+        "display": "SOUND AND DISPLAY",
+        "tools": "TOOLS"
+      },
+      "key": {
+        "space": "Space",
+        "left_click": "Left click",
+        "right_click": "Right click",
+        "shift": "Shift",
+        "esc": "Esc"
+      },
+      "action": {
+        "launch": "Launch, shoot",
+        "vortex": "Vortex (hold)",
+        "pause": "Pause",
+        "restart": "Restart",
+        "title_menu": "Title menu",
+        "sounds": "Sounds on or off",
+        "music": "Music on or off",
+        "theme": "Change the look",
+        "language": "Language EN/FR",
+        "motion": "Reduced motion",
+        "editor": "Level editor",
+        "next_sector": "Next sector"
+      }
     },
     "pause": {
       "title": "PAUSED",
