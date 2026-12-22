@@ -109,6 +109,8 @@ pub struct DailyState {
     streak: u32,
     best_streak: u32,
     last_cleared: u32,
+    /// Today as the clock gave it, zero until [`Self::reconcile`] was called. Not stored.
+    clock: u32,
 }
 
 impl DailyState {
@@ -120,6 +122,26 @@ impl DailyState {
     /// Merges with the stored state and writes it.
     pub fn save(&mut self) -> Result<(), SaveError> {
         save_document(self)
+    }
+
+    /// Tells the state what day it is. Results dated after tomorrow come from a clock that was
+    /// ahead: they would block every daily until that date, so only the best streak is kept.
+    /// A clock moved back by one day changes nothing. Stored states merged later are treated
+    /// the same way.
+    pub fn reconcile(&mut self, today: u32) {
+        self.clock = today;
+        self.drop_future(today);
+    }
+
+    fn drop_future(&mut self, today: u32) {
+        let latest = today.saturating_add(1);
+        if self.day > latest || self.last_cleared > latest {
+            *self = Self {
+                best_streak: self.best_streak,
+                clock: self.clock,
+                ..Self::default()
+            };
+        }
     }
 
     /// Results of `day`, if it is the latest played one.
@@ -156,6 +178,11 @@ impl DailyState {
     /// Records a cleared daily board. A day older than the latest one (clock moved backwards)
     /// changes nothing.
     pub fn register(&mut self, day: u32, run: &RunResult) -> DailyOutcome {
+        if self.clock != 0 {
+            // A session may cross midnight.
+            self.clock = self.clock.max(day);
+            self.drop_future(self.clock);
+        }
         if self.streak > 0 && day < self.day {
             return DailyOutcome {
                 results: Outcome {
@@ -192,6 +219,10 @@ impl DailyState {
     /// Combines two states of the same player. Commutative and idempotent. Overlapping or
     /// adjacent streaks are joined, so a tab holding an old state cannot cut a streak.
     pub fn merge(&mut self, other: &Self) {
+        let mut other = *other;
+        if self.clock != 0 {
+            other.drop_future(self.clock);
+        }
         match other.day.cmp(&self.day) {
             std::cmp::Ordering::Greater => {
                 self.day = other.day;
@@ -249,6 +280,7 @@ impl StoredDocument for DailyState {
             streak,
             best_streak: (number("best").min(MAX_STREAK) as u32).max(streak),
             last_cleared: day("last"),
+            clock: 0,
         })
     }
 
@@ -336,6 +368,35 @@ pub fn share_text(template: &str, data: &ShareData<'_>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_state_from_a_clock_that_was_ahead_does_not_block_the_daily() {
+        let run = run(40.0, 900);
+        let mut ahead = DailyState::default();
+        ahead.register(5000, &run);
+        ahead.register(5001, &run);
+
+        let mut state = ahead;
+        state.reconcile(100);
+        assert_eq!(state.current_streak(100), 0);
+        assert_eq!(state.last_cleared_day(), None);
+        assert_eq!(state.results(100), None);
+        assert_eq!(state.best_streak(), 2);
+        assert!(state.register(100, &run).streak_advanced);
+        // Another tab, or the file, still holds the future days.
+        state.merge(&ahead);
+        assert_eq!(state.current_streak(100), 1);
+        assert!(state.results(100).is_some());
+        assert_eq!(state.best_streak(), 2);
+
+        // One day of difference is a time zone or a small correction: nothing changes.
+        let mut near = DailyState::default();
+        near.register(101, &run);
+        let before = near.current_streak(100);
+        near.reconcile(100);
+        assert_eq!(near.current_streak(100), before);
+        assert!(near.results(101).is_some());
+    }
 
     const RAW_LEVELS: &str = include_str!("../../../assets/config/levels.json");
     const NO_REPEAT_DAYS: usize = 30;

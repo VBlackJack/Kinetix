@@ -28,7 +28,7 @@ use crate::tuning::*;
 use crate::vfx::draw_rounded_rect;
 use kinetix_app::achievements::{self, Achievement};
 use kinetix_app::announce::Announcements;
-use kinetix_app::daily::DailyState;
+use kinetix_app::daily::{self, DailyState};
 use kinetix_app::prefs::{next_renderer, volume_or_max, Prefs};
 use kinetix_app::records::Records;
 use kinetix_app::run_record::Cached;
@@ -92,6 +92,8 @@ impl Profile {
             save_failed = prefs.save().is_err();
         }
         sfx.apply_volumes();
+        let mut daily = DailyState::load().unwrap_or_default();
+        daily.reconcile(daily::day_number(miniquad::date::now() as u64));
         Self {
             trails: TrailCatalog::builtin(),
             trail: TrailSelection::load().unwrap_or_default(),
@@ -99,7 +101,7 @@ impl Profile {
             auto_renderer,
             announcements: Announcements::default(),
             records: Records::load().unwrap_or_default(),
-            daily: DailyState::load().unwrap_or_default(),
+            daily,
             tracker: BoardTracker::default(),
             card: ResultCard::default(),
             menu_changed: false,
