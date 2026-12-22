@@ -42,6 +42,8 @@ const HAZARD_RADIUS: f32 = 9.5;
 pub const BOSS_SOLID_PRESENCE: f32 = 0.5;
 /// Number of equal hp slices of a boss; losing each one drops a bonus capsule.
 const BOSS_HP_SLICES: u32 = 4;
+/// Hit points a sudden death strike takes from a boss.
+const BOSS_STRIKE_DAMAGE: u32 = 1;
 /// Minimum delay between two damaging hits of the same ball on the boss, so that a ball
 /// squeezed against the boss cannot drain its HP at substep rate.
 const BOSS_HIT_COOLDOWN_SEC: f32 = 0.12;
@@ -630,6 +632,8 @@ pub struct GameWorld {
     level_count: usize,
     /// Target time of the "fast" medal, computed when the board is loaded.
     fast_target_sec: f32,
+    /// True while a sudden death strike resolves: what it destroys rewards nothing.
+    striking: bool,
     pub lives: u32,
     /// Ball losses that cost a life on the current board. Extra lives do not lower it; every
     /// board load starts it again at zero.
@@ -672,6 +676,7 @@ impl GameWorld {
             fine_cell: None,
             level_count: levels.len(),
             fast_target_sec: 0.0,
+            striking: false,
             lives: config.gameplay.initial_lives,
             lives_lost_this_level: 0,
             combo: 0,
@@ -1022,20 +1027,7 @@ impl GameWorld {
                 self.sudden_death_timer += dt;
                 if self.sudden_death_timer >= self.config.gameplay.sudden_death_strike_interval_sec
                 {
-                    self.sudden_death_timer = 0.0;
-                    if let Some((idx, b)) = self
-                        .bricks
-                        .iter()
-                        .enumerate()
-                        .find(|(_, b)| b.is_destructible())
-                    {
-                        let target = b.center();
-                        events.push(GameEvent::LightningBolt {
-                            from: (self.config.arena.width * 0.5, self.config.arena.wall_top),
-                            to: target,
-                        });
-                        self.damage_brick(idx, true, events);
-                    }
+                    self.strike(events);
                 }
             }
         }
@@ -1551,6 +1543,17 @@ impl GameWorld {
         color_idx: usize,
         events: &mut Vec<GameEvent>,
     ) {
+        if self.striking {
+            events.push(GameEvent::BrickHit {
+                x,
+                y,
+                color_idx,
+                destroyed: true,
+                points: 0,
+                multiplier: NO_MULTIPLIER,
+            });
+            return;
+        }
         let gp = &self.config.gameplay;
         self.combo += 1;
         self.combo_timer = gp.combo_timeout_sec;

@@ -256,6 +256,36 @@ fn a_boss_bonus_respects_the_capsule_limit() {
 }
 
 #[test]
+fn a_strike_destroys_a_brick_without_any_reward() {
+    let mut w = world();
+    w.config.gameplay.powerup_drop_chance = 1.0;
+    let bricks = w.bricks.len();
+    let mut events = Vec::new();
+    w.strike(&mut events);
+    assert!(w.bricks.len() < bricks);
+    assert_eq!((w.score, w.combo), (0, 0));
+    assert!(w.capsules.is_empty());
+    assert!(events.iter().all(|e| !matches!(
+        e,
+        GameEvent::BrickHit { points, .. } if *points > 0
+    )));
+}
+
+#[test]
+fn a_strike_hits_the_boss_once_no_brick_is_left() {
+    let mut w = boss_world(1);
+    w.load_from_rows(&["#".to_string()], true, 1);
+    let max = boss(&w).max_hp;
+    let mut events = Vec::new();
+    w.strike(&mut events);
+    assert_eq!(boss(&w).hp, max - 1);
+    assert_eq!(w.score, 0);
+    assert!(events
+        .iter()
+        .any(|e| matches!(e, GameEvent::LightningBolt { .. })));
+}
+
+#[test]
 fn the_fast_target_counts_brick_and_boss_hp() {
     let mut w = world();
     // One two-hit brick, one plain, one ghost (two hits), one steel.

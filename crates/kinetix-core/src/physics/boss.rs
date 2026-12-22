@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-//! Boss movements, attacks and damage.
+//! Boss movements, attacks, damage and the sudden death strike.
 
 use super::*;
 use crate::config::{BossAttack, BossMovement, BossPhase};
@@ -252,6 +252,7 @@ impl GameWorld {
         at: (f32, f32),
         events: &mut Vec<GameEvent>,
     ) -> Option<(f32, f32)> {
+        let striking = self.striking;
         let kill_points =
             self.config.gameplay.base_brick_score * self.config.gameplay.boss_kill_score_mult;
         let boss = self.boss.as_mut()?;
@@ -265,7 +266,11 @@ impl GameWorld {
         let destroyed = boss.hp == 0;
         let centre = (boss.x + boss.w * 0.5, boss.y + boss.h * 0.5);
         let bottom = boss.y + boss.h;
-        let points = if destroyed { kill_points } else { 0 };
+        let points = if destroyed && !striking {
+            kill_points
+        } else {
+            0
+        };
         events.push(GameEvent::BrickHit {
             x: at.0,
             y: at.1,
@@ -280,7 +285,7 @@ impl GameWorld {
             self.boss = None;
             return Some(centre);
         }
-        if crossed {
+        if crossed && !striking {
             self.drop_bonus_capsule(centre.0, bottom);
         }
         None
@@ -314,6 +319,42 @@ impl GameWorld {
                 && bolt.y - LASER_HEIGHT <= boss.y + boss.h
                 && bolt.y >= boss.y
         })
+    }
+
+    /// Sudden death strike: a destructible brick, else the boss. It rewards nothing. A faded
+    /// boss keeps the strike pending until it is solid again.
+    pub(super) fn strike(&mut self, events: &mut Vec<GameEvent>) {
+        let brick = self
+            .bricks
+            .iter()
+            .enumerate()
+            .find(|(_, b)| b.is_destructible())
+            .map(|(idx, b)| (idx, b.center()));
+        let boss = self
+            .boss
+            .as_ref()
+            .filter(|boss| boss.presence >= BOSS_SOLID_PRESENCE)
+            .map(|boss| (boss.x + boss.w * 0.5, boss.y + boss.h * 0.5));
+        let Some(target) = brick.map(|(_, centre)| centre).or(boss) else {
+            return;
+        };
+        self.sudden_death_timer = 0.0;
+        events.push(GameEvent::LightningBolt {
+            from: (self.config.arena.width * 0.5, self.config.arena.wall_top),
+            to: target,
+        });
+        self.striking = true;
+        match brick {
+            Some((idx, _)) => {
+                self.damage_brick(idx, true, events);
+            }
+            None => {
+                if let Some((x, y)) = self.damage_boss(BOSS_STRIKE_DAMAGE, target, events) {
+                    self.trigger_explosion(x, y, events);
+                }
+            }
+        }
+        self.striking = false;
     }
 }
 
