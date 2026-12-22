@@ -263,6 +263,7 @@
       const errorEl = document.getElementById("kinetix-boot-error");
       const retry = document.getElementById("kinetix-boot-retry");
       let finished = false;
+      let shown = 0;
 
       document.documentElement.lang = preferredLangFr() ? "fr" : "en";
       track.setAttribute("aria-label", texts.loading);
@@ -270,9 +271,11 @@
       retry.textContent = texts.retry;
       retry.addEventListener("click", () => window.location.reload());
 
-      // ratio is null when the download size is unknown.
+      // ratio is null when the download size is unknown. A retried download starts again from
+      // nothing: the bar holds where it was until the new attempt passes that point.
       function progress(ratio) {
         const known = ratio !== null;
+        if (known) ratio = shown = Math.max(shown, ratio);
         track.classList.toggle("indeterminate", !known);
         fill.style.width = known ? Math.round(ratio * 100) + "%" : "";
         if (known) track.setAttribute("aria-valuenow", String(Math.round(ratio * 100)));
@@ -1057,17 +1060,47 @@
       return new Response(body, { headers: { "Content-Type": "application/wasm" } });
     }
 
-    // Same steps as gl.js load(), which only logs its failures and reports no progress.
-    async function startGame(url) {
+    // Retries of a download that failed for a passing reason: a network or a server error.
+    const WASM_RETRIES = 2;
+    // Wait before the first retry; each further retry waits this much longer.
+    const WASM_RETRY_DELAY_MS = 500;
+
+    // One attempt at downloading and compiling the game. A refusal of the server (4xx) or a
+    // broken module is permanent: another try would end the same way.
+    async function downloadModule(url) {
       const response = await fetch(url);
-      if (!response.ok) throw new Error("HTTP " + response.status + " for " + url);
+      if (!response.ok) {
+        const error = new Error("HTTP " + response.status + " for " + url);
+        error.permanent = response.status < 500;
+        throw error;
+      }
+      const tracked = trackProgress(response);
+      return typeof WebAssembly.compileStreaming === "function" &&
+        /^application\/wasm/.test(tracked.headers.get("Content-Type") || "")
+        ? WebAssembly.compileStreaming(tracked)
+        : WebAssembly.compile(await tracked.arrayBuffer());
+    }
+
+    async function downloadModuleWithRetries(url) {
+      for (let retry = 1; ; retry++) {
+        try {
+          return await downloadModule(url);
+        } catch (error) {
+          if (retry > WASM_RETRIES || error.permanent || error instanceof WebAssembly.CompileError) {
+            throw error;
+          }
+          console.warn(error);
+          await new Promise((done) => setTimeout(done, WASM_RETRY_DELAY_MS * retry));
+        }
+      }
+    }
+
+    // Same steps as gl.js load(), which only logs its failures and reports no progress. The
+    // plugins are registered once, after the download has succeeded.
+    async function startGame(url) {
+      const module = await downloadModuleWithRetries(url);
       register_plugins(plugins);
       watchFirstDraw(importObject.env);
-      const tracked = trackProgress(response);
-      const module = typeof WebAssembly.compileStreaming === "function" &&
-        /^application\/wasm/.test(tracked.headers.get("Content-Type") || "")
-        ? await WebAssembly.compileStreaming(tracked)
-        : await WebAssembly.compile(await tracked.arrayBuffer());
       add_missing_functions_stabs(module);
       const instance = await WebAssembly.instantiate(module, importObject);
       wasm_memory = instance.exports.memory;
