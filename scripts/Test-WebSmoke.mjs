@@ -514,7 +514,8 @@ const PAGE_CONTRACTS = `(async () => {
 
 // Plays every effect and music step of the reference through the page, with a recorder in place of
 // `playSweep`. Returns the first difference, or null. Synchronous: the running game sets the music
-// between frames, and nothing here may let one run.
+// between frames, and nothing here may let one run. The body of `playSweep` is therefore not
+// covered: the end gain of 0.001, the 20 Hz floor and the product of the gain with the level.
 function soundParity(reference, limits) {
   const sequencers = window.smokeIntervals.filter((i) => String(i.handler).includes("musicStep"));
   if (sequencers.length !== 1) return `${sequencers.length} music sequencers captured, expected 1`;

@@ -90,7 +90,7 @@ cargo run --release -p kinetix-levelforge -- simulate
 
 The web and Windows builds have the same effects and music; the macOS and Linux builds stay silent. The sound is synthesized by the game: there is no audio file. On Windows it stops while the window is not in front, and it follows the default output of Windows, for instance a headset plugged in during a run.
 
-No sound? Press `M` (effects) and `B` (music), or look at the volumes in the options: a choice made in an earlier, silent version was saved. Set the environment variable `KINETIX_NO_SOUND=1` to start the game without opening the audio output.
+No sound? Press `M` (effects) and `B` (music), or look at the volumes in the options: a choice made in an earlier, silent version was saved. Set the environment variable `KINETIX_NO_SOUND=1` to start the game without opening the audio output. On a PC whose Windows audio is damaged, if the game closes by itself at start, this variable lets it start.
 
 Progress (high score, unlocked sectors, theme, language, sound settings) is saved on every platform: in the browser storage on the web (16-bit sector unlock packing), and in a `progress.json` file on native builds:
 
