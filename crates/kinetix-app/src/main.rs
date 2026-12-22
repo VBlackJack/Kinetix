@@ -289,6 +289,18 @@ fn editor_would_end_run(screen: AppScreen, source: PlaySource, status: SessionSt
     screen == AppScreen::InGame && source == PlaySource::Campaign && !is_end_status(status)
 }
 
+/// True when the editor key is refused: it would end a campaign run, on screen or waiting to be
+/// given back behind the offer page of a shared level.
+fn editor_key_refused(
+    screen: AppScreen,
+    source: PlaySource,
+    status: SessionStatus,
+    offer_gives_back: bool,
+) -> bool {
+    (screen == AppScreen::TitleMenu && offer_gives_back)
+        || editor_would_end_run(screen, source, status)
+}
+
 /// Sound of what a world update did to the run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum RunSound {
@@ -499,7 +511,10 @@ async fn main() {
             screen == AppScreen::TitleMenu,
         );
 
+        // The offer page holds the board it interrupted.
+        let offer_gives_back = menu.page() == PageId::Shared && shared_showing.return_to_board;
         handle_global_hotkeys(Hotkeys {
+            offer_gives_back,
             screen: &mut screen,
             session: &mut session,
             world: &mut world,
@@ -1827,6 +1842,15 @@ mod tests {
         assert!(session.editor_snapshot.is_some());
         enter_empty_editor(&mut screen, &mut session, &mut world);
         assert!(world.bricks.is_empty());
+    }
+
+    #[test]
+    fn the_editor_key_is_refused_over_an_offer_that_holds_a_board() {
+        use AppScreen::{InGame, TitleMenu};
+        let (campaign, playing) = (PlaySource::Campaign, SessionStatus::Paused);
+        assert!(editor_key_refused(TitleMenu, campaign, playing, true));
+        assert!(!editor_key_refused(TitleMenu, campaign, playing, false));
+        assert!(editor_key_refused(InGame, campaign, playing, false));
     }
 
     #[test]
