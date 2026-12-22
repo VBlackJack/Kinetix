@@ -328,7 +328,7 @@ pub(crate) enum LibraryOutcome {
     InvalidBoard(LevelCodeError),
     Deleted,
     Missing,
-    /// The change was made in memory but the storage refused it.
+    /// The storage refused the change, or could not be read before it.
     SaveFailed,
 }
 
@@ -387,18 +387,23 @@ pub(crate) fn save_board_to_library(
     }
 }
 
-/// Deletes library entry `id`, then writes the library through `persist`.
+/// Deletes library entry `id`, then writes the library through `persist`. A refused write puts
+/// the entry back, so that the list keeps matching the storage.
 pub(crate) fn delete_library_level(
     library: &mut Library,
     id: u32,
     persist: impl FnOnce(&Library) -> Result<(), SaveError>,
 ) -> LibraryOutcome {
+    let before = library.entries.clone();
     if !library.delete(id) {
         return LibraryOutcome::Missing;
     }
     match persist(library) {
         Ok(()) => LibraryOutcome::Deleted,
-        Err(_) => LibraryOutcome::SaveFailed,
+        Err(_) => {
+            library.entries = before;
+            LibraryOutcome::SaveFailed
+        }
     }
 }
 
@@ -1344,6 +1349,22 @@ mod tests {
         assert_eq!(outcome, LibraryOutcome::Deleted);
         assert_eq!(writes, 1);
         assert_eq!(outcome.toast_key(), Some("menu.library.toast.deleted"));
+    }
+
+    #[test]
+    fn a_delete_that_cannot_be_saved_keeps_the_entry_in_place() {
+        let (world, _) = dev_test_world();
+        let mut library = Library::default();
+        for name in ["A", "B", "C"] {
+            library
+                .add(name.to_owned(), world.export_level_code())
+                .expect("room");
+        }
+        let stored = library.clone();
+        let id = library.entries[1].id;
+        let outcome = delete_library_level(&mut library, id, |_| Err(SaveError::Failed));
+        assert_eq!(outcome, LibraryOutcome::SaveFailed);
+        assert_eq!(library, stored, "the list still matches the storage");
     }
 
     #[test]
