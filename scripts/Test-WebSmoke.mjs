@@ -26,19 +26,25 @@ import { extname, join, normalize, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inflateSync } from "node:zlib";
 
-// Ceiling for a cold CI runner rendering with software WebGL; a local run takes well under a minute.
-const TOTAL_TIMEOUT_MS = 120000;
+// Ceiling for the whole run. A cold CI runner renders in software and can be several times slower
+// than a workstation, where a run takes well under a minute.
+const TOTAL_TIMEOUT_MS = 180000;
+// Limits of the single waits: every one of them has one, so that a hang is reported by name.
+const STARTUP_TIMEOUT_MS = 60000;
+const CONNECT_TIMEOUT_MS = 30000;
+const COMMAND_TIMEOUT_MS = 30000;
+const BOOT_TIMEOUT_MS = 45000;
+const SCREEN_TIMEOUT_MS = 20000;
 // A machine without an audio device can leave AudioContext.resume() pending for ever.
 const AUDIO_RESUME_TIMEOUT_MS = 2000;
-const COMMAND_TIMEOUT_MS = 20000;
-const BOOT_TIMEOUT_MS = 20000;
-const POLL_MS = 200;
+const POLL_MS = 100;
 const SHUTDOWN_TIMEOUT_MS = 2000;
 const PROFILE_REMOVE_ATTEMPTS = 20;
 const PROFILE_PREFIX = "kinetix-smoke-";
 const STALE_PROFILE_MS = 600000;
-const SETTLE_MS = 1200;
-const KEY_GAP_MS = 500;
+// Waits are counted in drawn frames, not in time: the game reads its input once per frame.
+const KEY_FRAMES = 2;
+const HOME_FRAMES = 10;
 const ENTER_PRESSES = 3;
 // A screen whose sampled pixels hold fewer distinct colours than this is considered flat.
 const MIN_DISTINCT_COLORS = 8;
@@ -53,8 +59,8 @@ const EARLY_PAGE_ERROR = `document.addEventListener("load", (e) => {
 }, true)`;
 
 const PROFILES = [
-  { name: "desktop", width: 1280, height: 720, touch: false },
-  { name: "phone", width: 390, height: 844, touch: true }
+  { name: "desktop", width: 640, height: 360, touch: false },
+  { name: "phone", width: 360, height: 640, touch: true }
 ];
 
 const MIME = {
@@ -67,6 +73,30 @@ const MIME = {
 };
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
+const seconds = (since) => `${((Date.now() - since) / 1000).toFixed(1)} s`;
+
+// The stage in progress, named by every failure report.
+let current = { name: "setup", since: Date.now() };
+const where = () => `in stage "${current.name}" after ${seconds(current.since)}`;
+
+async function stage(name, work) {
+  current = { name, since: Date.now() };
+  const result = await work();
+  console.log(`[${seconds(current.since)}] ${name}`);
+  return result;
+}
+
+async function within(promise, ms, what) {
+  let timer = null;
+  const limit = new Promise((_, fail) => {
+    timer = setTimeout(() => fail(new Error(`${what} timed out after ${ms / 1000} s`)), ms);
+  });
+  try {
+    return await Promise.race([promise, limit]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 function findChrome() {
   if (process.env.CHROME) return process.env.CHROME;
@@ -108,6 +138,13 @@ function launchChrome(profileDir) {
     "--no-first-run",
     "--no-default-browser-check",
     "--mute-audio",
+    // Background work of a fresh profile competes with software rendering on a small machine.
+    "--disable-background-networking",
+    "--disable-component-update",
+    "--disable-default-apps",
+    "--disable-extensions",
+    "--disable-sync",
+    "--disable-breakpad",
     "--lang=en-US",
     "--autoplay-policy=no-user-gesture-required",
     // Machines without a GPU (CI) need the software WebGL implementation.
@@ -131,18 +168,19 @@ function launchChrome(profileDir) {
 
 async function connect(browserUrl) {
   const port = new URL(browserUrl).port;
-  const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
+  const list = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(CONNECT_TIMEOUT_MS) });
+  const targets = await list.json();
   const socket = new WebSocket(targets.find((t) => t.type === "page").webSocketDebuggerUrl);
-  await new Promise((done, fail) => {
+  await within(new Promise((done, fail) => {
     socket.onopen = done;
     socket.onerror = () => fail(new Error("DevTools connection failed"));
-  });
+  }), CONNECT_TIMEOUT_MS, "DevTools connection");
   const pending = new Map();
   const problems = [];
   let lastId = 0;
   const send = (method, params = {}) => new Promise((done, fail) => {
     const id = ++lastId;
-    const timer = setTimeout(() => fail(new Error(`${method} timed out`)), COMMAND_TIMEOUT_MS);
+    const timer = setTimeout(() => fail(new Error(`${method} timed out after ${COMMAND_TIMEOUT_MS / 1000} s`)), COMMAND_TIMEOUT_MS);
     pending.set(id, { done, fail, timer });
     socket.send(JSON.stringify({ id, method, params }));
   });
@@ -252,25 +290,65 @@ async function screenshot(page, label) {
   return sample(decodePng(png));
 }
 
+// Resolves once the page has drawn `count` more frames; the game's own callback runs first.
+function frames(page, count) {
+  return page.evaluate(`new Promise((done) => {
+    let left = ${count};
+    const tick = () => (--left > 0 ? requestAnimationFrame(tick) : done(true));
+    requestAnimationFrame(tick);
+  })`);
+}
+
+// Held until a frame has seen it: a press shorter than a slow frame must not get lost.
 async function pressEnter(page) {
   const key = { code: "Enter", key: "Enter", windowsVirtualKeyCode: 13 };
   await page.send("Input.dispatchKeyEvent", { type: "rawKeyDown", ...key });
-  await sleep(80);
+  await frames(page, KEY_FRAMES);
   await page.send("Input.dispatchKeyEvent", { type: "keyUp", ...key });
+  await frames(page, KEY_FRAMES);
 }
 
-async function waitForGame(page) {
+// Takes screenshots until `accept` likes one or the time is up; returns the last one.
+async function screenshotUntil(page, label, accept) {
+  const deadline = Date.now() + SCREEN_TIMEOUT_MS;
+  let shot = await screenshot(page, label);
+  while (!accept(shot) && Date.now() < deadline && page.problems.length === 0) {
+    await sleep(POLL_MS);
+    shot = await screenshot(page, label);
+  }
+  return shot;
+}
+
+// Loads the game in a fresh document and waits for the loading screen to leave.
+async function loadGame(page, origin) {
+  // The mark tells the previous document, still showing a running game, from the new one.
+  await page.evaluate("window.smokePreviousDocument = true");
+  await page.send("Page.navigate", { url: `${origin}/` });
   const deadline = Date.now() + BOOT_TIMEOUT_MS;
   while (Date.now() < deadline) {
     // Stop at once on an error: the loading screen then never leaves.
     if (page.problems.length > 0) break;
-    const booted = await page.evaluate(
-      "(() => { const b = document.getElementById('kinetix-boot'); return !!b && b.hidden; })()");
+    const booted = await page.evaluate("(() => { const b = document.getElementById('kinetix-boot');"
+      + " return !window.smokePreviousDocument && !!b && b.hidden; })()");
     if (booted) return;
     await sleep(POLL_MS);
   }
   const shown = await page.evaluate("document.getElementById('kinetix-boot-error')?.textContent ?? ''");
   throw new Error(`loading screen still present${shown ? `: "${shown}"` : ""}`);
+}
+
+// Which WebGL implementation draws, and how fast: the first thing to know about a slow run.
+async function renderingSpeed(page) {
+  const renderer = await page.evaluate(`(() => {
+    const gl = document.createElement("canvas").getContext("webgl");
+    const info = gl.getExtension("WEBGL_debug_renderer_info");
+    const name = gl.getParameter(info ? info.UNMASKED_RENDERER_WEBGL : gl.RENDERER);
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+    return name;
+  })()`);
+  const since = Date.now();
+  await frames(page, HOME_FRAMES);
+  return `${Math.round((Date.now() - since) / HOME_FRAMES)} ms per frame, ${renderer}`;
 }
 
 // Behaviours of the page glue, evaluated in the page once the game runs. Returns the broken ones.
@@ -353,40 +431,44 @@ const PAGE_CONTRACTS = `(async () => {
 })()`;
 
 async function runProfile(page, origin, profile) {
-  await page.send("Emulation.setDeviceMetricsOverride", {
-    width: profile.width, height: profile.height, deviceScaleFactor: 1, mobile: profile.touch
+  const { name } = profile;
+  await stage(`${name}: boot`, async () => {
+    await page.send("Emulation.setDeviceMetricsOverride", {
+      width: profile.width, height: profile.height, deviceScaleFactor: 1, mobile: profile.touch
+    });
+    await page.send("Emulation.setTouchEmulationEnabled", { enabled: profile.touch, maxTouchPoints: 5 });
+    await page.send("Storage.clearDataForOrigin", { origin, storageTypes: "local_storage" });
+    await loadGame(page, origin);
   });
-  await page.send("Emulation.setTouchEmulationEnabled", { enabled: profile.touch, maxTouchPoints: 5 });
-  await page.send("Storage.clearDataForOrigin", { origin, storageTypes: "local_storage" });
-  await page.send("Page.navigate", { url: `${origin}/` });
-  await sleep(POLL_MS);
-  await waitForGame(page);
-  await sleep(SETTLE_MS);
-  const home = await screenshot(page, `${profile.name}-home`);
-  if (distinctColors(home) < MIN_DISTINCT_COLORS) throw new Error("the canvas is one flat colour");
-  for (let i = 0; i < ENTER_PRESSES; i++) {
-    await pressEnter(page);
-    await sleep(KEY_GAP_MS);
-  }
-  await sleep(SETTLE_MS);
-  const game = await screenshot(page, `${profile.name}-game`);
-  const share = changedShare(home, game);
-  if (share < MIN_STARTED_DIFF) {
-    throw new Error(`the game did not start after Enter x${ENTER_PRESSES} (${(share * 100).toFixed(1)}% changed)`);
-  }
-  const { broken, notes } = await page.evaluate(PAGE_CONTRACTS);
-  for (const note of notes) console.log(`${profile.name}: note: ${note}`);
-  if (broken.length > 0) throw new Error(`page contracts broken: ${broken.join("; ")}`);
-  console.log(`${profile.name}: ok (${(share * 100).toFixed(1)}% of the screen changed on start)`);
+  const home = await stage(`${name}: home screen`, async () => {
+    console.log(`${name}: ${await renderingSpeed(page)}`);
+    const shot = await screenshotUntil(page, `${name}-home`, (s) => distinctColors(s) >= MIN_DISTINCT_COLORS);
+    if (distinctColors(shot) < MIN_DISTINCT_COLORS) throw new Error("the canvas is one flat colour");
+    return shot;
+  });
+  const share = await stage(`${name}: start the game`, async () => {
+    for (let i = 0; i < ENTER_PRESSES; i++) await pressEnter(page);
+    const game = await screenshotUntil(page, `${name}-game`, (s) => changedShare(home, s) >= MIN_STARTED_DIFF);
+    const changed = changedShare(home, game);
+    if (changed < MIN_STARTED_DIFF) {
+      throw new Error(`the game did not start after Enter x${ENTER_PRESSES} (${(changed * 100).toFixed(1)}% changed)`);
+    }
+    return changed;
+  });
+  await stage(`${name}: page contracts`, async () => {
+    const { broken, notes } = await page.evaluate(PAGE_CONTRACTS);
+    for (const note of notes) console.log(`${name}: note: ${note}`);
+    if (broken.length > 0) throw new Error(`page contracts broken: ${broken.join("; ")}`);
+  });
+  console.log(`${name}: ok (${(share * 100).toFixed(1)}% of the screen changed on start)`);
 }
 
 // A page error before the first draw must not leave the loading screen over a running game.
 async function runEarlyError(page, origin) {
-  await page.send("Page.addScriptToEvaluateOnNewDocument", { source: EARLY_PAGE_ERROR });
-  await page.send("Page.navigate", { url: `${origin}/` });
-  await sleep(POLL_MS);
-  await waitForGame(page);
-  console.log("early page error: ok");
+  await stage("early page error", async () => {
+    await page.send("Page.addScriptToEvaluateOnNewDocument", { source: EARLY_PAGE_ERROR });
+    await loadGame(page, origin);
+  });
 }
 
 // Kills the whole process tree while its root is still alive: killing the root alone leaves the
@@ -446,32 +528,36 @@ async function main() {
   let chrome = null;
   let page = null;
   let watchdog = null;
+  const started = Date.now();
   try {
     const run = async () => {
-      server = await serve(root);
+      server = await stage("web server", () => serve(root));
       const origin = `http://127.0.0.1:${server.address().port}`;
-      chrome = launchChrome(profileDir);
-      page = await connect(await chrome.endpoint);
-      for (const domain of ["Page", "Runtime", "Log"]) await page.send(`${domain}.enable`);
+      const endpoint = await stage("chrome start", () => {
+        chrome = launchChrome(profileDir);
+        return within(chrome.endpoint, STARTUP_TIMEOUT_MS, "Chrome start");
+      });
+      await stage("devtools connection", async () => {
+        page = await connect(endpoint);
+        for (const domain of ["Page", "Runtime", "Log"]) await page.send(`${domain}.enable`);
+      });
       for (const profile of PROFILES) {
-        try {
-          await runProfile(page, origin, profile);
-        } catch (error) {
-          const details = page.problems.map((p) => `\n  ${p}`).join("");
-          throw new Error(`${profile.name}: ${error.message}${details}`);
-        }
-        if (page.problems.length > 0) {
-          throw new Error(`${profile.name}: ${page.problems.join("\n  ")}`);
-        }
+        await runProfile(page, origin, profile);
+        if (page.problems.length > 0) throw new Error(`${profile.name}: page errors`);
       }
       await runEarlyError(page, origin);
     };
-    await Promise.race([
-      run(),
-      new Promise((_, fail) => {
-        watchdog = setTimeout(() => fail(new Error("global timeout")), TOTAL_TIMEOUT_MS);
-      })
-    ]);
+    try {
+      await Promise.race([
+        run(),
+        new Promise((_, fail) => {
+          watchdog = setTimeout(() => fail(new Error(`global timeout of ${TOTAL_TIMEOUT_MS / 1000} s`)), TOTAL_TIMEOUT_MS);
+        })
+      ]);
+    } catch (error) {
+      const details = (page?.problems ?? []).map((p) => `\n  ${p}`).join("");
+      throw new Error(`${error.message}, ${where()}${details}`);
+    }
   } finally {
     clearTimeout(watchdog);
     page?.socket.close();
@@ -479,6 +565,7 @@ async function main() {
     server?.closeAllConnections();
     server?.close();
     await removeProfile(profileDir);
+    console.log(`total: ${seconds(started)}`);
   }
 }
 
