@@ -48,6 +48,12 @@ pub const MAX_ARCS: usize = 32;
 pub const MAX_POPUPS: usize = 48;
 pub const MAX_EVENTS: usize = 64;
 
+// ---- End screens and restart ----
+/// Time an end screen stays up before a click, a key or a tap may leave it.
+pub const END_SCREEN_LOCK_SEC: f64 = 0.5;
+/// Time within which a second [R] confirms the restart of a live run.
+pub const RESTART_CONFIRM_SEC: f64 = 2.0;
+
 // ---- Persistence ----
 /// Minimum delay between two automatic saves triggered by a new high score.
 pub const HIGH_SCORE_SAVE_INTERVAL_SEC: f64 = 5.0;

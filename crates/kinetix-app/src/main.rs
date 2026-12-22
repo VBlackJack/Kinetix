@@ -31,8 +31,8 @@ use dev::{push_sector_digit, resolve_sector, step_level, DevState, ProgressGuard
 #[cfg(not(target_arch = "wasm32"))]
 use input::set_native_cursor_grab;
 use input::{
-    logical_touches, touch_deck_layout, NativeGrabState, TouchDeckLayout, TouchDeckState,
-    TouchFrameResult,
+    is_end_status, logical_touches, pointer_drives_paddle, touch_deck_layout, EndScreenGate,
+    NativeGrabState, PaintGate, RestartConfirm, TouchDeckLayout, TouchDeckState,
 };
 use kinetix_app::frame_budget::take_budget;
 use kinetix_app::library::{
@@ -283,19 +283,17 @@ fn format_score_popup(points: u64, multiplier: u32) -> String {
 }
 
 /// True when the window lost focus while the game is being played, so it must pause.
-#[cfg(not(target_arch = "wasm32"))]
 fn focus_loss_pauses(in_game: bool, playing: bool, focus_lost: bool) -> bool {
     in_game && playing && focus_lost
 }
 
-/// Records window focus loss events forwarded by macroquad (native builds).
-#[cfg(not(target_arch = "wasm32"))]
+/// Records window focus loss events forwarded by macroquad (on the web, the page reports lost
+/// focus and hidden tabs through them).
 #[derive(Default)]
 struct FocusWatcher {
     lost: bool,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 impl miniquad::EventHandler for FocusWatcher {
     fn update(&mut self) {}
     fn draw(&mut self) {}
@@ -381,14 +379,36 @@ fn enter_empty_editor(screen: &mut AppScreen, session: &mut Session, world: &mut
 }
 
 /// The F4 key: from the editor it starts a test play of the board, from anywhere else it opens
-/// the editor. Either way the board belongs to an editor test, never to the campaign.
-fn toggle_editor(screen: &mut AppScreen, session: &mut Session, world: &mut GameWorld) {
+/// the editor. Either way the board belongs to an editor test, never to the campaign. Returns
+/// why a test play was refused; the editor then stays open.
+fn toggle_editor(
+    screen: &mut AppScreen,
+    session: &mut Session,
+    world: &mut GameWorld,
+) -> Option<LevelCodeError> {
     if *screen == AppScreen::Editor {
+        if let Err(err) = start_editor_test(session, world) {
+            return Some(err);
+        }
         *screen = AppScreen::InGame;
-        start_editor_test(session, world);
     } else {
         *screen = AppScreen::Editor;
         enter_editor(session, world);
+    }
+    None
+}
+
+/// True when the editor key would throw away a campaign run that is still going on.
+fn editor_would_end_run(screen: AppScreen, source: PlaySource, status: SessionStatus) -> bool {
+    screen == AppScreen::InGame && source == PlaySource::Campaign && !is_end_status(status)
+}
+
+/// Removes the restart bit while one [R] press does not restart yet.
+fn mask_restart_confirm(mask: u32, restarts_at_once: bool) -> u32 {
+    if restarts_at_once {
+        mask
+    } else {
+        mask & !RESUME_R
     }
 }
 
@@ -649,9 +669,7 @@ async fn main() {
     let mut grab_state = NativeGrabState::default();
     let mut touch_deck = TouchDeckState::default();
     let mut touch_override_active = false;
-    #[cfg(not(target_arch = "wasm32"))]
     let focus_subscriber = macroquad::input::utils::register_input_subscriber();
-    #[cfg(not(target_arch = "wasm32"))]
     let mut focus_watcher = FocusWatcher::default();
 
     let mut screen = AppScreen::TitleMenu;
@@ -678,6 +696,11 @@ async fn main() {
     let mut last_lock_wanted = false;
     let mut last_resume_mask: Option<u32> = None;
     let mut lock_was_active = false;
+    // True when the previous frame ended on a paused game.
+    let mut was_paused = false;
+    let mut end_gate = EndScreenGate::default();
+    let mut restart_confirm = RestartConfirm::default();
+    let mut paint_gate = PaintGate::default();
     let mut last_pointer_bounds: Option<(f32, f32)> = None;
     let mut editor_brush = BrickKind::Standard {
         hp: 1,
@@ -735,7 +758,17 @@ async fn main() {
             screen = AppScreen::InGame;
         }
         if is_key_pressed(KeyCode::F4) {
-            toggle_editor(&mut screen, &mut session, &mut world);
+            if editor_would_end_run(screen, session.source, world.status) {
+                popups.push(FloatingPopup {
+                    x: POPUP_X,
+                    y: POPUP_Y,
+                    text: i18n.t("editor.run_in_progress").to_string(),
+                    life: POPUP_LIFE_SEC,
+                    color: rgba(MALUS_COLOR),
+                });
+            } else if let Some(err) = toggle_editor(&mut screen, &mut session, &mut world) {
+                popups.push(error_popup(i18n, &err));
+            }
         }
         if is_key_pressed(KeyCode::Tab) {
             if menu.renderer_dirty() {
@@ -749,6 +782,9 @@ async fn main() {
                 menu.open_home(arena_pointer);
             } else if screen == AppScreen::InGame {
                 resume_play_from_title(&mut session, &world);
+                // Play comes back by keyboard: the paddle waits for the pointer to move.
+                touch_override_active = true;
+                grab_state.grab_session_live = true;
             }
         }
         if is_key_pressed(KeyCode::M) {
@@ -930,9 +966,8 @@ async fn main() {
             last_pointer_bounds = Some(bounds);
         }
 
-        // Native builds have no pointer-lock release: pause when the window loses focus so the
-        // grab is dropped and the cursor comes back.
-        #[cfg(not(target_arch = "wasm32"))]
+        // Pause when the window loses focus: native builds have no pointer-lock release that
+        // would tell, and on the web the lock may not be held at all.
         {
             macroquad::input::utils::repeat_all_miniquad_input(
                 &mut focus_watcher,
@@ -951,6 +986,7 @@ async fn main() {
             grab_state.grab_session_live = false;
             grab_state.last_paddle_screen_x = None;
             touch_override_active = false;
+            touch_deck.drag_touch_id = None;
         }
 
         if screen != AppScreen::Editor {
@@ -992,6 +1028,13 @@ async fn main() {
         }
         if screen != AppScreen::InGame {
             pause_menu_open = false;
+        }
+
+        if screen != AppScreen::Editor {
+            paint_gate.reset();
+        }
+        if screen != AppScreen::InGame {
+            restart_confirm.disarm();
         }
 
         match screen {
@@ -1088,6 +1131,12 @@ async fn main() {
                         }
                         _ => {}
                     }
+                }
+                if input.enter && screen == AppScreen::InGame {
+                    // Started by keyboard: the paddle stays centred until the pointer moves.
+                    world.set_paddle_target(arena_w * 0.5);
+                    touch_override_active = true;
+                    grab_state.grab_session_live = true;
                 }
             }
             AppScreen::Editor => {
@@ -1190,18 +1239,23 @@ async fn main() {
                         Err(err) => popups.push(error_popup(i18n, &err)),
                     }
                 }
-                if is_mouse_button_down(MouseButton::Left) {
-                    world.paint_brick_at(world_mx, world_my, Some(editor_brush));
-                } else if is_mouse_button_down(MouseButton::Right) {
-                    world.paint_brick_at(world_mx, world_my, None);
+                let new_press = is_mouse_button_pressed(MouseButton::Left)
+                    || is_mouse_button_pressed(MouseButton::Right);
+                if paint_gate.update(new_press) {
+                    if is_mouse_button_down(MouseButton::Left) {
+                        world.paint_brick_at(world_mx, world_my, Some(editor_brush));
+                    } else if is_mouse_button_down(MouseButton::Right) {
+                        world.paint_brick_at(world_mx, world_my, None);
+                    }
                 }
             }
             AppScreen::InGame => {
-                let touch_res = if world.status == SessionStatus::Playing && touch_mode {
-                    touch_deck.update(&logical_touch_list, &touch_layout, arena_rect)
-                } else {
-                    TouchFrameResult::default()
-                };
+                let touch_res = touch_deck.update_if(
+                    world.status == SessionStatus::Playing && touch_mode,
+                    &logical_touch_list,
+                    &touch_layout,
+                    arena_rect,
+                );
                 // P toggles pause; Escape only pauses (the browser also uses it to release the lock).
                 let toggle_pause = is_key_pressed(KeyCode::P) || touch_res.pause_pressed;
                 let pause_only = is_key_pressed(KeyCode::Escape) && !dev_esc_consumed;
@@ -1212,24 +1266,39 @@ async fn main() {
                         other => other,
                     };
                 }
-                if is_key_pressed(KeyCode::R) {
-                    match restart_current(
-                        &session,
-                        &mut world,
-                        &mut dev_state,
-                        &level_pack.levels,
-                        &satisfaction_levels.levels,
-                        &library,
-                    ) {
-                        RestartOutcome::Restarted => {}
-                        RestartOutcome::ToTitle(page) => {
-                            open_menu_page(&mut menu, menu_model.current(), page, arena_pointer);
-                            screen = AppScreen::TitleMenu;
+                if is_key_pressed(KeyCode::R) && !end_gate.locked(world.status, now_sec) {
+                    if restart_confirm.press(world.status, now_sec) {
+                        match restart_current(
+                            &session,
+                            &mut world,
+                            &mut dev_state,
+                            &level_pack.levels,
+                            &satisfaction_levels.levels,
+                            &library,
+                        ) {
+                            RestartOutcome::Restarted => {}
+                            RestartOutcome::ToTitle(page) => {
+                                open_menu_page(
+                                    &mut menu,
+                                    menu_model.current(),
+                                    page,
+                                    arena_pointer,
+                                );
+                                screen = AppScreen::TitleMenu;
+                            }
+                            RestartOutcome::ToEditor => {
+                                screen = AppScreen::Editor;
+                                enter_editor(&mut session, &mut world);
+                            }
                         }
-                        RestartOutcome::ToEditor => {
-                            screen = AppScreen::Editor;
-                            enter_editor(&mut session, &mut world);
-                        }
+                    } else {
+                        popups.push(FloatingPopup {
+                            x: POPUP_X,
+                            y: POPUP_Y,
+                            text: i18n.t("status.restart_confirm").to_string(),
+                            life: RESTART_CONFIRM_SEC as f32,
+                            color: rgba(theme.text_accent),
+                        });
                     }
                 }
 
@@ -1313,6 +1382,14 @@ async fn main() {
                     pause_menu_open = false;
                 }
 
+                let resumed = was_paused && world.status == SessionStatus::Playing;
+                if resumed {
+                    // The pointer sits where the menu was used: the paddle stays put until it
+                    // moves, and a new lock starts from the paddle.
+                    touch_override_active = true;
+                    grab_state.grab_session_live = true;
+                }
+
                 let kb_left = is_key_down(KeyCode::Left)
                     || is_key_down(KeyCode::A)
                     || is_key_down(KeyCode::Q);
@@ -1334,7 +1411,9 @@ async fn main() {
                     world.set_paddle_target(next_arena_x);
                 } else if touch_mode && touch_deck.drag_touch_id.is_some() {
                     touch_override_active = true;
-                } else if !touch_mode && (pointer_moved || !touch_override_active) {
+                } else if !touch_mode
+                    && pointer_drives_paddle(resumed, touch_override_active, pointer_moved)
+                {
                     touch_override_active = false;
                     world.set_paddle_target(paddle_mx);
                 }
@@ -1368,7 +1447,7 @@ async fn main() {
                         || touch_screen_tap
                         || (!touch_mode && is_mouse_button_pressed(MouseButton::Left))
                         || is_key_pressed(KeyCode::Space));
-                if action_triggered {
+                if action_triggered && !end_gate.locked(world.status, now_sec) {
                     match world.status {
                         SessionStatus::Playing => world.launch_or_fire(&mut events),
                         SessionStatus::Victory => {
@@ -1453,6 +1532,7 @@ async fn main() {
         // after input and world update so a start / resume takes effect in the same frame.
         let lock_wanted =
             screen == AppScreen::InGame && world.status == SessionStatus::Playing && !touch_mode;
+        let relock = lock_wanted && !last_lock_wanted && grab_state.grab_session_live;
         grab_state.update_lock_state(
             lock_wanted,
             &mut last_lock_wanted,
@@ -1461,7 +1541,12 @@ async fn main() {
             cursor_min_x,
             cursor_max_x,
         );
+        if relock {
+            sync_pointer_x(view_ox + world.paddle_x * view_scale);
+        }
         lock_was_active = lock_wanted && pointer_lock_active();
+        was_paused = screen == AppScreen::InGame && world.status == SessionStatus::Paused;
+        end_gate.observe(world.status, now_sec);
 
         // Tell the page which gestures will make the lock wanted next, so it can request the
         // lock synchronously inside the gesture (required by Firefox).
@@ -1475,14 +1560,17 @@ async fn main() {
         } else {
             MenuPlay::default()
         };
-        let resume_mask = if touch_mode {
+        let resume_mask = if touch_mode || end_gate.locked(world.status, now_sec) {
             0
         } else {
-            resume_mask_for(
-                screen,
-                world.status,
-                menu_play,
-                victory_continues(session.source, &world, satisfaction_levels.levels.len()),
+            mask_restart_confirm(
+                resume_mask_for(
+                    screen,
+                    world.status,
+                    menu_play,
+                    victory_continues(session.source, &world, satisfaction_levels.levels.len()),
+                ),
+                restart_confirm.restarts_at_once(world.status, now_sec),
             )
         };
         if last_resume_mask != Some(resume_mask) {
@@ -3587,6 +3675,64 @@ mod tests {
         assert!(session.editor_snapshot.is_some());
         enter_empty_editor(&mut screen, &mut session, &mut world);
         assert!(world.bricks.is_empty());
+    }
+
+    #[test]
+    fn the_editor_key_does_not_end_a_campaign_run() {
+        use SessionStatus::{GameOver, Paused, Playing, Victory};
+        for status in [Playing, Paused] {
+            assert!(editor_would_end_run(
+                AppScreen::InGame,
+                PlaySource::Campaign,
+                status
+            ));
+            assert!(!editor_would_end_run(
+                AppScreen::InGame,
+                PlaySource::EditorTest,
+                status
+            ));
+            assert!(!editor_would_end_run(
+                AppScreen::TitleMenu,
+                PlaySource::Campaign,
+                status
+            ));
+        }
+        for status in [Victory, GameOver] {
+            assert!(!editor_would_end_run(
+                AppScreen::InGame,
+                PlaySource::Campaign,
+                status
+            ));
+        }
+    }
+
+    #[test]
+    fn a_refused_test_play_keeps_the_editor_open() {
+        let config: GameConfig = serde_json::from_str(RAW_GAME_CONFIG).expect("config");
+        let pack: LevelPack = serde_json::from_str(RAW_LEVELS).expect("levels");
+        let mut world = GameWorld::new(config, &pack.levels);
+        let mut session = Session::campaign();
+        let mut screen = AppScreen::InGame;
+        enter_empty_editor(&mut screen, &mut session, &mut world);
+        assert!(toggle_editor(&mut screen, &mut session, &mut world).is_some());
+        assert!(screen == AppScreen::Editor);
+    }
+
+    #[test]
+    fn the_restart_key_asks_for_no_lock_until_one_press_restarts() {
+        let paused = resume_mask_for(
+            AppScreen::InGame,
+            SessionStatus::Paused,
+            MenuPlay::default(),
+            true,
+        );
+        assert_eq!(mask_restart_confirm(paused, false) & RESUME_R, 0);
+        assert_eq!(mask_restart_confirm(paused, true), paused);
+        assert_eq!(
+            mask_restart_confirm(paused, false) | RESUME_R,
+            paused,
+            "no other bit is touched"
+        );
     }
 
     #[test]

@@ -151,6 +151,7 @@
   },
   "editor": {
     "banner": "SECTOR ARCHITECT (EDITOR MODE)",
+    "run_in_progress": "RUN IN PROGRESS: GO BACK TO THE MENU FIRST",
     "instructions": "L-CLICK: Paint | R-CLICK: Erase | [1-6] Std [E] Expl [H] Steel [T] Portal [G] Ghost [V] Moving [U] Bumper [R] Regen | [X] Export [I] Import [C] Clear [F4] Play",
     "exported": "LEVEL CODE COPIED TO CLIPBOARD / PROMPT!",
     "imported": "CUSTOM LEVEL LOADED FROM CODE!",
@@ -169,6 +170,7 @@
     "victory_sub": "Click or press SPACE for next sector",
     "game_over": "CRITICAL FAILURE - GAME OVER",
     "game_over_sub": "Click or press R to reboot sector (TAB for Menu)",
+    "restart_confirm": "PRESS R AGAIN TO RESTART",
     "sudden_death": "OVERDRIVE LIGHTNING ACTIVE",
     "portal_warp": "PORTAL WARP!"
   },

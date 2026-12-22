@@ -76,12 +76,22 @@ pub(crate) fn resume_play_from_title(session: &mut Session, world: &GameWorld) {
     }
 }
 
-/// Starts a test play of the editor board: the board is remembered so a restart replays it.
-pub(crate) fn start_editor_test(session: &mut Session, world: &mut GameWorld) {
+/// Starts a test play of the editor board: the board is remembered so a restart replays it, and
+/// loaded afresh so nothing of an earlier run is left. A board with nothing to destroy is
+/// refused and nothing changes.
+pub(crate) fn start_editor_test(
+    session: &mut Session,
+    world: &mut GameWorld,
+) -> Result<(), LevelCodeError> {
+    let code = world.export_level_code();
+    world.import_level_code(&code)?;
+    world.lives = world.config.gameplay.initial_lives;
+    world.score = 0;
+    world.combo = 0;
+    world.last_powerup_timer = 0.0;
     session.source = PlaySource::EditorTest;
-    session.editor_snapshot = Some(world.export_level_code());
-    world.reset_paddle_and_ball();
-    world.status = SessionStatus::Playing;
+    session.editor_snapshot = Some(code);
+    Ok(())
 }
 
 /// Starts a fresh run from the title menu: the only transition that ends a developer taint,
@@ -1344,7 +1354,7 @@ mod tests {
         enter_editor(&mut session, &mut world);
         assert_eq!(session.source, PlaySource::EditorTest);
         world.import_level_code(&code).expect("valid code");
-        start_editor_test(&mut session, &mut world);
+        start_editor_test(&mut session, &mut world).expect("playable board");
         world.high_score = 5_000;
         win_current_level(&mut world);
         sync_progress(&mut guard, &dev, &mut world, session.source);
@@ -1395,7 +1405,7 @@ mod tests {
         let mut session = Session::campaign();
         world.load_pack_level(2, &satisfaction, PlaySource::Satisfaction.pack_rules());
         let snapshot_bricks = world.bricks.len();
-        start_editor_test(&mut session, &mut world);
+        start_editor_test(&mut session, &mut world).expect("playable board");
         assert!(session.editor_snapshot.is_some());
         world.bricks.truncate(1);
         world.score = 400;
@@ -1424,7 +1434,7 @@ mod tests {
         let mut session = Session::campaign();
         world.load_pack_level(1, &satisfaction, PlaySource::Satisfaction.pack_rules());
         let snapshot_bricks = world.bricks.len();
-        start_editor_test(&mut session, &mut world);
+        start_editor_test(&mut session, &mut world).expect("playable board");
         world.bricks.truncate(1);
         world.status = SessionStatus::Paused;
         let outcome = apply_session_pause_action(
@@ -1599,7 +1609,7 @@ mod tests {
         let mut dev = DevState::default();
         let mut session = Session::campaign();
         world.load_pack_level(0, &satisfaction, PlaySource::Satisfaction.pack_rules());
-        start_editor_test(&mut session, &mut world);
+        start_editor_test(&mut session, &mut world).expect("playable board");
         let old_bricks = world.bricks.len();
 
         enter_editor(&mut session, &mut world);
@@ -1666,12 +1676,50 @@ mod tests {
             PlaySource::Campaign,
         );
         enter_editor(&mut session, &mut world);
-        start_editor_test(&mut session, &mut world);
+        start_editor_test(&mut session, &mut world).expect("playable board");
         let drawn = world.export_level_code();
         world.bricks.truncate(1);
         enter_editor(&mut session, &mut world);
         assert_eq!(world.export_level_code(), drawn);
         assert!(session.editor_snapshot.is_none());
+    }
+
+    #[test]
+    fn a_test_play_starts_from_a_clean_run() {
+        let (mut world, pack) = dev_test_world();
+        let mut session = Session::campaign();
+        start_run_from_title(
+            &mut world,
+            &mut DevState::default(),
+            &pack.levels,
+            0,
+            PlaySource::Campaign,
+        );
+        world.lives = 1;
+        world.score = 900;
+        world.level_elapsed = 40.0;
+        world.status = SessionStatus::GameOver;
+        start_editor_test(&mut session, &mut world).expect("playable board");
+        assert_eq!(world.lives, world.config.gameplay.initial_lives);
+        assert_eq!(world.score, 0);
+        assert!(world.level_elapsed.abs() < f32::EPSILON);
+        assert!(world.boss.is_none() && world.capsules.is_empty() && world.lasers.is_empty());
+        assert_eq!(world.status, SessionStatus::Playing);
+    }
+
+    #[test]
+    fn a_board_with_nothing_to_destroy_cannot_be_test_played() {
+        let (mut world, _) = dev_test_world();
+        let mut session = Session::campaign();
+        enter_editor(&mut session, &mut world);
+        world.clear_bricks();
+        world.score = 900;
+        assert_eq!(
+            start_editor_test(&mut session, &mut world),
+            Err(LevelCodeError::NoDestructibleBricks)
+        );
+        assert!(session.editor_snapshot.is_none());
+        assert_eq!(world.score, 900);
     }
 
     #[test]
