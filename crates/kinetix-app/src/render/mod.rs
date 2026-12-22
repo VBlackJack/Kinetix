@@ -17,8 +17,11 @@
 //! Drawing of a frame: shared colour, text, layout and font helpers, then one module per layer.
 
 pub(crate) mod arena;
+pub(crate) mod backdrop;
+pub(crate) mod boss;
 pub(crate) mod hud;
 pub(crate) mod touch;
+pub(crate) mod world;
 
 use crate::tuning::*;
 use kinetix_app::menu::{MENU_FONT_SIZES, SIZE_HOME_TITLE};
@@ -70,16 +73,30 @@ pub(crate) fn in_game_letterbox(
     } else {
         TOUCH_DECK_LANDSCAPE_RESERVE_H
     };
-    let usable_h = (sh - reserve_top - reserve_bottom).max(120.0);
-    let scale = (sw / arena_w).min(usable_h / arena_h).max(f32::EPSILON);
-    let scaled_h = arena_h * scale;
-    let ox = (sw - arena_w * scale) * 0.5;
-    let oy = if portrait {
-        reserve_top + (usable_h - scaled_h).max(0.0) * 0.35
-    } else {
-        (usable_h - scaled_h).max(0.0) * 0.5
+    let fit = |reserve_top: f32, side: f32| {
+        let usable_h = (sh - reserve_top - reserve_bottom).max(120.0);
+        let scale = ((sw - 2.0 * side) / arena_w)
+            .min(usable_h / arena_h)
+            .max(f32::EPSILON);
+        let scaled_h = arena_h * scale;
+        let ox = (sw - arena_w * scale) * 0.5;
+        let lift = if portrait { 0.35 } else { 0.5 };
+        let oy = reserve_top + (usable_h - scaled_h).max(0.0) * lift;
+        (scale, ox, oy)
     };
-    (scale, ox, oy)
+    let layout = fit(reserve_top, 0.0);
+    if portrait || layout.1 >= TOUCH_SIDE_MIN_W {
+        return layout;
+    }
+    // A landscape window too narrow for side columns: make room for them or for a strip above
+    // the arena, whichever leaves the larger arena.
+    let sides = fit(0.0, TOUCH_SIDE_MIN_W);
+    let strip = fit(TOUCH_STRIP_H, 0.0);
+    if sides.0 > strip.0 {
+        sides
+    } else {
+        strip
+    }
 }
 
 /// Maps a window position (logical pixels) to arena coordinates.
@@ -207,6 +224,92 @@ pub(crate) fn full_charset_sizes(dpi: f32) -> BTreeSet<u16> {
         .collect()
 }
 
+/// Largest preloaded UI size in `min..=max` whose measured width fits `limit`; `min` when none
+/// fits. Only preloaded sizes are tried, so fitting never grows the glyph atlas.
+pub(crate) fn fit_preloaded(measure: impl Fn(u16) -> f32, max: u16, min: u16, limit: f32) -> u16 {
+    UI_FONT_SIZES
+        .iter()
+        .rev()
+        .copied()
+        .filter(|size| (min..=max).contains(size))
+        .find(|&size| measure(size) <= limit)
+        .unwrap_or(min)
+}
+
+pub(crate) fn text_width(font: &Font, text: &str, size: u16) -> f32 {
+    measure_text(text, Some(font), size, 1.0).width
+}
+
+pub(crate) fn fit_ui_size(font: &Font, text: &str, max: u16, min: u16, limit: f32) -> u16 {
+    fit_preloaded(|size| text_width(font, text, size), max, min, limit)
+}
+
+/// Greedy word wrap to lines no wider than `limit`; a longer single word keeps its own line.
+pub(crate) fn wrap_text(text: &str, limit: f32, measure: impl Fn(&str) -> f32) -> Vec<String> {
+    let mut lines: Vec<String> = Vec::new();
+    for word in text.split_whitespace() {
+        match lines.last_mut() {
+            Some(line) if measure(&format!("{line} {word}")) <= limit => {
+                line.push(' ');
+                line.push_str(word);
+            }
+            _ => lines.push(word.to_owned()),
+        }
+    }
+    lines
+}
+
+/// Text without the drop shadow, for text on opaque panels, where the shadow only blurs it.
+pub(crate) fn txt_flat(font: &Font, text: &str, x: f32, y: f32, size: u16, color: Color) {
+    draw_text_ex(
+        text,
+        x,
+        y,
+        TextParams {
+            font: Some(font),
+            font_size: size,
+            color,
+            ..Default::default()
+        },
+    );
+}
+
+pub(crate) fn txt_centered(font: &Font, text: &str, cx: f32, y: f32, size: u16, color: Color) {
+    txt_flat(
+        font,
+        text,
+        cx - text_width(font, text, size) * 0.5,
+        y,
+        size,
+        color,
+    );
+}
+
+/// Centred text enlarged by `scale` without rasterising a new glyph size.
+pub(crate) fn txt_scaled(
+    font: &Font,
+    text: &str,
+    cx: f32,
+    y: f32,
+    size: u16,
+    scale: f32,
+    color: Color,
+) {
+    let width = text_width(font, text, size) * scale;
+    draw_text_ex(
+        text,
+        cx - width * 0.5,
+        y,
+        TextParams {
+            font: Some(font),
+            font_size: size,
+            font_scale: scale,
+            color,
+            ..Default::default()
+        },
+    );
+}
+
 pub(crate) fn txt(font: &Font, text: &str, x: f32, y: f32, size: u16, color: Color) {
     draw_text_ex(
         text,
@@ -241,6 +344,37 @@ mod tests {
     const ARENA_H: f32 = 1080.0;
 
     const EPS: f32 = 1e-3;
+
+    #[test]
+    fn fitting_picks_only_preloaded_sizes() {
+        let measure = |size: u16| f32::from(size) * 10.0;
+        assert_eq!(fit_preloaded(measure, 48, 14, 1000.0), 48);
+        assert_eq!(fit_preloaded(measure, 48, 14, 270.0), 26);
+        assert_eq!(fit_preloaded(measure, 48, 14, 1.0), 14);
+        for limit in [1.0, 100.0, 215.0, 333.0, 900.0] {
+            assert!(UI_FONT_SIZES.contains(&fit_preloaded(measure, 48, 14, limit)));
+        }
+    }
+
+    #[test]
+    fn wrapping_keeps_every_word_within_the_limit() {
+        let measure = |s: &str| s.len() as f32;
+        assert_eq!(
+            wrap_text("aa bb cc dddddddd", 5.0, measure),
+            ["aa bb", "cc", "dddddddd"]
+        );
+        assert!(wrap_text("", 5.0, measure).is_empty());
+    }
+
+    #[test]
+    fn a_landscape_window_keeps_room_for_the_hud() {
+        // Close to 16:9: shrinking a little leaves side columns.
+        let (_, ox, _) = in_game_letterbox(740.0, 420.0, ARENA_W, ARENA_H, true);
+        assert!(ox >= TOUCH_SIDE_MIN_W - EPS);
+        // Tablet: a strip above the arena costs less than side columns.
+        let (_, ox, oy) = in_game_letterbox(1024.0, 768.0, ARENA_W, ARENA_H, true);
+        assert!(ox < TOUCH_SIDE_MIN_W && oy >= TOUCH_STRIP_H - EPS);
+    }
 
     #[test]
     fn letterbox_is_identity_at_native_size() {

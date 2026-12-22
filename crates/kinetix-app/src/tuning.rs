@@ -17,7 +17,7 @@
 //! Named layout anchors and game-feel tuning values. Layout values are in arena units
 //! (the 1920x1080 reference space); text inside a panel is positioned as `PANEL_X + offset`.
 
-use macroquad::prelude::KeyCode;
+use macroquad::prelude::{Color, KeyCode};
 
 // ---- Window ----
 pub const WINDOW_TITLE: &str = "KINETIX";
@@ -194,24 +194,44 @@ pub const HUD_BAR_BORDER_ALPHA: f32 = 0.40;
 pub const HUD_BAR_COLOR: [u8; 4] = [10, 12, 26, 225];
 /// Left text margin inside the bar.
 pub const HUD_TEXT_DX: f32 = 24.0;
-pub const HUD_TOP_TEXT_Y: f32 = 34.0;
-pub const HUD_TOP_TEXT_SIZE: u16 = 21;
-pub const HUD_SUB_TEXT_Y: f32 = 56.0;
 pub const HUD_SUB_TEXT_SIZE: u16 = 16;
-/// Right-hand block (fps badge and vortex gauge), as offsets from the bar's left edge.
+/// Start of the right-hand block of the bar, as an offset from its left edge.
 pub const HUD_RIGHT_DX: f32 = 1507.0;
-pub const HUD_PERF_Y: f32 = 32.0;
-pub const HUD_VORTEX_LABEL_Y: f32 = 56.0;
-pub const HUD_RIGHT_TEXT_SIZE: u16 = 17;
-pub const HUD_VORTEX_BAR_DX: f32 = 1602.0;
-pub const HUD_VORTEX_BAR_Y: f32 = 42.0;
-pub const HUD_VORTEX_BAR_W: f32 = 190.0;
-pub const HUD_VORTEX_BAR_H: f32 = 12.0;
-pub const HUD_VORTEX_BAR_MIN_W: f32 = 10.0;
+/// Baselines of the two rows of the bar, and of the sector name.
+pub const HUD_ROW1_Y: f32 = 30.0;
+pub const HUD_ROW2_Y: f32 = 58.0;
+pub const HUD_NAME_Y: f32 = 58.0;
+pub const HUD_LABEL_SIZE: u16 = 17;
+pub const HUD_LABEL_GAP: f32 = 14.0;
+/// Share of the text colour mixed into the bar colour for labels.
+pub const HUD_LABEL_MIX: f32 = 0.66;
+pub const HUD_SCORE_SIZE: u16 = 32;
+/// Drop of the large score baseline below the first row.
+pub const HUD_SCORE_DY: f32 = 8.0;
+pub const HUD_COMBO_X: f32 = 520.0;
+pub const HUD_COMBO_Y: f32 = 39.0;
+/// Duration and extra size of the combo pulse.
+pub const HUD_COMBO_PULSE_SEC: f32 = 0.35;
+pub const HUD_COMBO_PULSE_SCALE: f32 = 0.45;
+pub const HUD_NAME_SIZE: u16 = 26;
+pub const HUD_NAME_MAX_W: f32 = 600.0;
+pub const HUD_LIVES_X: f32 = 1340.0;
+pub const HUD_LIVES_Y: f32 = 42.0;
+pub const HUD_LIFE_W: f32 = 34.0;
+pub const HUD_LIFE_H: f32 = 12.0;
+pub const HUD_LIFE_GAP_RATIO: f32 = 0.25;
+/// Most paddle icons drawn before the count is written instead.
+pub const HUD_LIFE_ICONS_MAX: u32 = 5;
+pub const HUD_VORTEX_X: f32 = 1620.0;
+pub const HUD_VORTEX_BAR_Y: f32 = 40.0;
+pub const HUD_VORTEX_BAR_W: f32 = 228.0;
+pub const HUD_VORTEX_BAR_H: f32 = 16.0;
+/// Developer frame rate badge, under the bar.
+pub const HUD_PERF_Y: f32 = 94.0;
 pub const HUD_VORTEX_BAR_COLOR: [u8; 4] = [28, 32, 52, 240];
-/// Free space kept between the sub bar text and the right-hand block.
+/// Free space kept between the hint text and the right-hand block.
 pub const HUD_SUB_BAR_GAP: f32 = 16.0;
-/// Widest the sub bar may be before its font shrinks (it ends where the right-hand block starts).
+/// Widest the hotkey and launch lines may be before their font shrinks.
 pub const HUD_SUB_BAR_MAX_W: f32 = HUD_RIGHT_DX - HUD_TEXT_DX - HUD_SUB_BAR_GAP;
 pub const HUD_SUB_BAR_SEPARATOR: &str = "    ";
 pub const HUD_BANNER_X: f32 = 72.0;
@@ -221,11 +241,13 @@ pub const HUD_BANNER_SIZE: u16 = 28;
 pub const HUD_EDITOR_SAVE_HINT_DY: f32 = 32.0;
 /// Editor hint about saving the board to the library, drawn under the banner.
 pub const HUD_EDITOR_SAVE_HINT_Y: f32 = HUD_BANNER_Y + HUD_EDITOR_SAVE_HINT_DY;
-pub const HUD_SUDDEN_DEATH_Y: f32 = 136.0;
-pub const HUD_SUDDEN_DEATH_SIZE: u16 = 26;
 pub const HUD_FOOTER_Y: f32 = 1058.0;
-pub const HUD_HINT_X: f32 = 380.0;
-pub const HUD_HINT_Y: f32 = 1060.0;
+/// Baseline area of the launch hint and of the hotkey line, above the paddle.
+pub const HUD_HINT_Y: f32 = 942.0;
+pub const HUD_HOTKEYS_Y: f32 = 974.0;
+pub const HUD_HINT_PAD_X: f32 = 18.0;
+pub const HUD_HINT_PAD_Y: f32 = 10.0;
+pub const HUD_HINT_BG_COLOR: [u8; 4] = [8, 10, 22, 205];
 pub const HUD_FOOTER_SIZE: u16 = 22;
 /// Arena width the editor help line is laid out in (the footer is centred on `HUD_BANNER_X`).
 pub const HUD_FOOTER_ARENA_W: f32 = 1920.0;
@@ -236,33 +258,86 @@ pub const MENU_SECTOR_ID_PREFIX: &str = " #";
 pub const MENU_SECTOR_NAME_SEPARATOR: &str = " - ";
 pub const TOAST_Y: f32 = 82.0;
 pub const TOAST_H: f32 = 38.0;
-pub const TOAST_RADIUS: f32 = 10.0;
 pub const TOAST_BORDER: f32 = 2.5;
 pub const TOAST_PAD_X: f32 = 22.0;
-pub const TOAST_TEXT_DY: f32 = 27.0;
 pub const TOAST_FONT_SIZE: u16 = 24;
 pub const TOAST_BG_COLOR: [u8; 4] = [8, 12, 24, 240];
-pub const OVERLAY_X: f32 = 460.0;
-pub const OVERLAY_Y: f32 = 410.0;
-pub const OVERLAY_W: f32 = 1000.0;
-pub const OVERLAY_H: f32 = 250.0;
-pub const OVERLAY_RADIUS: f32 = 24.0;
-pub const OVERLAY_BORDER: f32 = 4.0;
+/// Body colour of the result card.
 pub const OVERLAY_COLOR: [u8; 4] = [10, 12, 26, 242];
-pub const OVERLAY_TEXT_DX: f32 = 70.0;
-pub const OVERLAY_TITLE_DY: f32 = 105.0;
-pub const OVERLAY_TITLE_SIZE: u16 = 48;
-pub const OVERLAY_SUB_DY: f32 = 175.0;
-pub const OVERLAY_SUB_SIZE: u16 = 28;
+/// Vertical gap between banners, as a multiple of their height.
+pub const BANNER_STACK_STEP: f32 = 1.2;
+
+// ---- Result card ----
+pub const CARD_W: f32 = 920.0;
+pub const TOUCH_CARD_W: f32 = 430.0;
+pub const CARD_RADIUS: f32 = 16.0;
+/// Least total horizontal room left around the card.
+pub const CARD_MARGIN: f32 = 16.0;
+/// Line height as a multiple of the font size.
+pub const CARD_LINE_RATIO: f32 = 1.3;
+/// Veil over the screen behind the card.
+pub const CARD_DIM_ALPHA: f32 = 0.6;
+pub const CARD_MUTED_ALPHA: f32 = 0.7;
+pub const MEDAL_GOLD_COLOR: [u8; 4] = [255, 205, 70, 255];
+pub const MEDAL_MISSING_COLOR: [u8; 4] = [95, 102, 130, 255];
+/// Card rim after a lost run.
+pub const MALUS_EDGE_COLOR: [u8; 4] = [255, 65, 75, 255];
 /// Shield glow opacity at full charge.
 pub const SHIELD_MAX_ALPHA: f32 = 0.85;
-/// Boss label and HP bar.
-pub const BOSS_LABEL_SIZE: u16 = 28;
+
+// ---- Boss ----
+pub const BOSS_NAME_SIZE: u16 = 24;
+pub const BOSS_NAME_SIZE_MIN: u16 = 16;
+/// Distance from the boss hitbox up to the top of its health bar, and the bar height.
+pub const BOSS_BAR_GAP: f32 = 16.0;
+/// Highest the health bar may climb, so the name stays clear of the HUD bar.
+pub const BOSS_BAR_MIN_Y: f32 = 98.0;
+/// Width of a boss sprite relative to the hitbox.
+pub const BOSS_SPRITE_SCALE: f32 = 1.15;
+/// Positions of the guns (across) and of the core and muzzles (down) within a sprite.
+pub const BOSS_GUN_LEFT: f32 = 0.283;
+pub const BOSS_GUN_RIGHT: f32 = 0.717;
+pub const BOSS_SPRITE_CORE_Y: f32 = 0.47;
+pub const BOSS_SPRITE_GUN_Y: f32 = 0.86;
+pub const BOSS_GLOW_CORE_RADIUS: f32 = 30.0;
+pub const BOSS_GLOW_GUN_RADIUS: f32 = 16.0;
+pub const BOSS_BAR_H: f32 = 10.0;
+/// Gap between the name baseline and the health bar.
+pub const BOSS_NAME_GAP: f32 = 8.0;
+pub const BOSS_BAR_BG_COLOR: [u8; 4] = [30, 32, 48, 235];
+pub const BOSS_EDGE_W: f32 = 2.5;
+/// Opacity of a boss that is barely present.
+pub const BOSS_MIN_ALPHA: f32 = 0.25;
+/// Growth of the warning halo of a telegraphed attack.
+pub const BOSS_TELEGRAPH_GROW: f32 = 16.0;
+/// Extra brightness of the body just before a volley.
+pub const BOSS_TELEGRAPH_FLASH: f32 = 0.45;
+/// Extra fade of a boss that cannot be hit.
+pub const BOSS_GHOST_ALPHA_SCALE: f32 = 0.55;
+
+// ---- Armoured bricks ----
+pub const ARMOUR_INK: Color = Color::new(0.03, 0.03, 0.08, 1.0);
+pub const ARMOUR_INSET_RATIO: f32 = 0.16;
+pub const ARMOUR_NOTCH: f32 = 9.0;
+
+// ---- Painted backgrounds ----
+/// Zoom that gives the background room to slide with the paddle.
+pub const ART_PARALLAX_ZOOM: f32 = 1.06;
+/// Only one star in this many is drawn over a painted background.
+pub const ART_STAR_STRIDE: usize = 3;
+/// Veil over the top of a painting: height as a share of the arena, peak opacity and steps.
+pub const ART_TOP_SHADE_RATIO: f32 = 0.34;
+pub const ART_TOP_SHADE_ALPHA: f32 = 0.28;
+pub const ART_TOP_SHADE_STEPS: usize = 24;
+/// Distance over which the arena veil fades out above and below the arena.
+pub const ART_VEIL_FEATHER: f32 = 220.0;
+pub const ART_GRID_ALPHA_SCALE: f32 = 0.3;
+pub const HAZARD_RIM_COLOR: Color = Color::new(0.0, 0.0, 0.0, 0.6);
 
 // ---- Font atlas pre-warm ----
 /// Every UI font size used by `txt` and `measure_text` (badge shrink sizes are added separately,
 /// and the menu title size, `SIZE_HOME_TITLE`, is only warmed for the title string).
-pub const UI_FONT_SIZES: [u16; 13] = [16, 17, 21, 22, 23, 24, 26, 28, 29, 30, 32, 34, 48];
+pub const UI_FONT_SIZES: [u16; 14] = [14, 16, 17, 21, 22, 23, 24, 26, 28, 29, 30, 32, 34, 48];
 
 // ---- Pointer lock resume gestures (must match RESUME_* in web/index.html) ----
 pub const RESUME_CLICK: u32 = 1;
@@ -381,3 +456,40 @@ pub const MOBILE_TOP_BAR_MIN_H: f32 = 44.0;
 pub const MOBILE_FONT_SIZE: u16 = 16;
 /// Particle emission thinning stride when reduced motion is enabled.
 pub const REDUCED_MOTION_PARTICLE_STEP: usize = 3;
+
+// ---- Touch HUD (logical pixels) ----
+pub const TOUCH_HUD_PAD: f32 = 6.0;
+pub const TOUCH_HUD_INNER: f32 = 10.0;
+/// Square kept free at the top right for the fullscreen button of the page.
+pub const TOUCH_KEEPOUT: f32 = 56.0;
+/// Narrowest letterbox side that can hold a HUD column.
+pub const TOUCH_SIDE_MIN_W: f32 = 90.0;
+/// Height reserved above the arena of a narrow landscape window.
+pub const TOUCH_STRIP_H: f32 = 40.0;
+pub const TOUCH_TOP_BAR_MAX_H: f32 = 72.0;
+/// Least top bar height that holds two rows.
+pub const TOUCH_TWO_ROWS_H: f32 = 56.0;
+pub const TOUCH_TEXT_MIN_SIZE: u16 = 14;
+pub const TOUCH_VALUE_SIZE: u16 = 22;
+/// Baselines of a label and its value in a column block, and the block height.
+pub const TOUCH_LABEL_DY: f32 = 17.0;
+pub const TOUCH_VALUE_DY: f32 = 41.0;
+pub const TOUCH_BLOCK_H: f32 = 56.0;
+pub const TOUCH_LIFE_W: f32 = 20.0;
+pub const TOUCH_LIFE_H: f32 = 8.0;
+pub const TOUCH_GAUGE_H: f32 = 10.0;
+/// Vortex gauge width as a share of the top bar.
+pub const TOUCH_GAUGE_RATIO: f32 = 0.32;
+pub const TOUCH_COMBO_ROOM: f32 = 30.0;
+pub const TOUCH_BANNER_H: f32 = 30.0;
+pub const TOUCH_BANNER_PAD_X: f32 = 12.0;
+pub const TOUCH_BANNER_BORDER: f32 = 2.0;
+/// Height of the landscape launch hint, as a share of the arena.
+pub const TOUCH_HINT_LANDSCAPE_RATIO: f32 = 0.7;
+/// Narrowest single row that also holds the gauge, and the width of that gauge.
+pub const TOUCH_WIDE_STRIP_W: f32 = 600.0;
+pub const TOUCH_STRIP_GAUGE_W: f32 = 150.0;
+pub const TOUCH_ROTATE_H: f32 = 48.0;
+pub const TOUCH_CLOSE_ARM: f32 = 7.0;
+/// Time the rotate hint stays without being closed.
+pub const ROTATE_HINT_SEC: f32 = 12.0;
