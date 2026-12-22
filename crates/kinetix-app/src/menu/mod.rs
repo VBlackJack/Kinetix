@@ -33,7 +33,7 @@ pub use model::{
     MenuModel, NextTrail, ProgressCard, SectorExtra, SectorRow, TrailInfo, WorldExtra, WorldRow,
     VOLUME_MAX, VOLUME_STEP,
 };
-pub use render::{cover_rect, draw_menu, FocusAnim, MenuBackdrop, MenuFrame};
+pub use render::{draw_menu, FocusAnim, MenuBackdrop, MenuFrame};
 pub use state::Menu;
 pub use widgets::{
     fit_to_sizes, page_layout, Activation, Align, ChapterCard, Content, Decor, Label, MedalKind,

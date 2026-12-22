@@ -24,7 +24,6 @@
       },
       "continue_line": "Secteur {number} - {name}",
       "progress": {
-        "title": "VOTRE PROGRESSION",
         "next_trail": "À DÉBLOQUER : {name} ({have}/{need})"
       }
     },

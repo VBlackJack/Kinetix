@@ -99,6 +99,21 @@ pub(super) fn vertical_gradient(r: UiRect, top: Color, bottom: Color) {
     });
 }
 
+/// A rect shading from `left` to `right`.
+pub(super) fn horizontal_gradient(r: UiRect, left: Color, right: Color) {
+    let vertex = |x: f32, y: f32, color: Color| Vertex::new(x, y, 0.0, 0.0, 0.0, color);
+    draw_mesh(&Mesh {
+        vertices: vec![
+            vertex(r.x, r.y, left),
+            vertex(r.x + r.w, r.y, right),
+            vertex(r.x + r.w, r.y + r.h, right),
+            vertex(r.x, r.y + r.h, left),
+        ],
+        indices: vec![0, 1, 2, 0, 2, 3],
+        texture: None,
+    });
+}
+
 /// A progress bar.
 pub(super) fn bar(r: UiRect, frac: f32, track: Color, fill: Color) {
     fill_rounded(r, r.h * 0.5, track);

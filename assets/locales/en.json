@@ -24,7 +24,6 @@
       },
       "continue_line": "Sector {number} - {name}",
       "progress": {
-        "title": "YOUR PROGRESS",
         "next_trail": "NEXT TRAIL: {name} ({have}/{need})"
       }
     },

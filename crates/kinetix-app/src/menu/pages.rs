@@ -46,10 +46,9 @@ const PAGE_BUTTON_GAP: f32 = 24.0;
 const DESKTOP_GAP: f32 = 16.0;
 const INDICATOR_GAP: f32 = 40.0;
 const INDICATOR_DY: f32 = 40.0;
-const HOME_LEFT_X: f32 = PANEL_X + 40.0;
-const HOME_LEFT_W: f32 = 560.0;
-const HOME_CARD_X: f32 = HOME_LEFT_X + HOME_LEFT_W + 80.0;
-const HOME_CARD_W: f32 = PANEL_X + PANEL_W - 40.0 - HOME_CARD_X;
+/// The Home column keeps to the calm left side of the title painting.
+const HOME_LEFT_X: f32 = PANEL_X;
+const HOME_LEFT_W: f32 = 580.0;
 
 // ---- Compact profiles --------------------------------------------------------------------------
 
@@ -64,7 +63,14 @@ const SUBTITLE_WRAP_DROP: f32 = 0.6;
 const COMPACT_BACK_W: f32 = 200.0;
 const COMPACT_PAGE_W: f32 = 150.0;
 /// Share of the width of the left column of a landscape Home page.
-const LANDSCAPE_LEFT_SHARE: f32 = 0.57;
+const LANDSCAPE_LEFT_SHARE: f32 = 0.5;
+/// The progress strip of a landscape Home sits low on the right, under the painted subject.
+const LANDSCAPE_STRIP_W: f32 = 440.0;
+const LANDSCAPE_STRIP_BUTTON_W: f32 = 170.0;
+const STRIP_BUTTON_W: f32 = 230.0;
+const STRIP_H: f32 = 124.0;
+/// Height the next trail line and its bar add to a progress strip.
+const STRIP_TRAIL_H: f32 = 52.0;
 /// Widest a column of buttons gets on a compact canvas.
 const COMPACT_COLUMN_MAX_W: f32 = 640.0;
 
@@ -425,22 +431,24 @@ fn build_home(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
 }
 
 fn home_desktop(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
-    const LOGO_H: f32 = 190.0;
-    const PRIMARY_H: f32 = 124.0;
-    const HOME_GAP: f32 = 14.0;
+    const LOGO_H: f32 = 170.0;
+    const PRIMARY_H: f32 = 112.0;
+    const HOME_GAP: f32 = 10.0;
+    const HOME_ROW_H: f32 = 66.0;
     let entries = home_entries(model);
     let primary_h = if model.continue_target.is_some() {
         PRIMARY_H + HOME_GAP
     } else {
         0.0
     };
-    let rows_h = entries.len() as f32 * (BUTTON_H + HOME_GAP) - HOME_GAP;
-    let top = ((space.h - (LOGO_H + primary_h + rows_h)) * 0.5).max(PANEL_Y);
+    let rows_h = entries.len() as f32 * (HOME_ROW_H + HOME_GAP) - HOME_GAP;
+    let strip_h = strip_height(model, STRIP_H);
+    let top = ((space.h - (LOGO_H + primary_h + rows_h + HOME_GAP + strip_h)) * 0.5).max(0.0);
     logo(
         layout,
         HOME_LEFT_X + HOME_LEFT_W * 0.5,
-        top + 100.0,
-        top + 148.0,
+        top + 90.0,
+        top + 138.0,
         HOME_LEFT_W,
     );
     let mut y = top + LOGO_H;
@@ -451,23 +459,13 @@ fn home_desktop(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
     for entry in entries {
         push_entry(
             layout,
-            UiRect::new(HOME_LEFT_X, y, HOME_LEFT_W, BUTTON_H),
+            UiRect::new(HOME_LEFT_X, y, HOME_LEFT_W, HOME_ROW_H),
             entry,
         );
-        y += BUTTON_H + HOME_GAP;
+        y += HOME_ROW_H + HOME_GAP;
     }
-    let metrics = CardMetrics {
-        pad: 40.0,
-        title: SIZE_SUBTITLE,
-        line: SIZE_VALUE,
-        step: 62.0,
-        pip: 40.0,
-        kind_names: true,
-        button_h: BUTTON_H,
-    };
-    let height = card_height(model, &metrics);
-    let area = UiRect::new(HOME_CARD_X, (space.h - height) * 0.5, HOME_CARD_W, height);
-    progress_card(layout, model, area, &metrics);
+    let area = UiRect::new(HOME_LEFT_X, y, HOME_LEFT_W, strip_h);
+    progress_strip(layout, space, model, area, STRIP_BUTTON_W);
 }
 
 fn home_landscape(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
@@ -520,33 +518,25 @@ fn home_landscape(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
         }
     }
 
-    let metrics = CardMetrics {
-        pad: 18.0,
-        title: SIZE_SMALL,
-        line: SIZE_CONTROLS,
-        step: 40.0,
-        pip: 28.0,
-        kind_names: false,
-        button_h: space.tap.max(52.0),
-    };
-    let card_x = MARGIN + left_w + gap;
-    let card_top = space.content.y;
-    let room = space.h - card_top - MARGIN;
-    let height = card_height(model, &metrics).min(room);
-    let y = ((space.h - height) * 0.5).max(card_top);
-    let area = UiRect::new(card_x, y, space.w - MARGIN - card_x, height);
-    progress_card(layout, model, area, &metrics);
+    let strip_w = (space.w - MARGIN - (MARGIN + left_w + gap)).min(LANDSCAPE_STRIP_W);
+    let strip_h = strip_height(model, STRIP_H.max(space.tap + 2.0 * gap));
+    let area = UiRect::new(
+        space.w - MARGIN - strip_w,
+        space.h - MARGIN - strip_h,
+        strip_w,
+        strip_h,
+    );
+    progress_strip(layout, space, model, area, LANDSCAPE_STRIP_BUTTON_W);
 }
 
 fn home_portrait(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
     const LOGO_H: f32 = 156.0;
-    const STRIP_H: f32 = 124.0;
     const PRIMARY_H: f32 = 108.0;
     const ENTRY_H: f32 = 82.0;
     let gap = space.gap;
     let column = narrowed(space.content, COMPACT_COLUMN_MAX_W);
     let entries = home_entries(model);
-    let strip_h = STRIP_H.max(space.tap + 2.0 * gap);
+    let strip_h = strip_height(model, STRIP_H.max(space.tap + 2.0 * gap));
     let primary_h = if model.continue_target.is_some() {
         PRIMARY_H.max(space.tap)
     } else {
@@ -569,6 +559,7 @@ fn home_portrait(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
         space,
         model,
         UiRect::new(column.x, y, column.w, strip_h),
+        STRIP_BUTTON_W,
     );
     y += strip_h + gap;
     if let Some(w) = primary_widget(model, UiRect::new(column.x, y, column.w, primary_h)) {
@@ -591,44 +582,7 @@ fn home_portrait(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
     }
 }
 
-// ---- Progress card -----------------------------------------------------------------------------
-
-struct CardMetrics {
-    pad: f32,
-    title: u16,
-    line: u16,
-    /// Vertical distance between two lines.
-    step: f32,
-    pip: f32,
-    kind_names: bool,
-    button_h: f32,
-}
-
-const KINDS: [(MedalKind, &str); 3] = [
-    (MedalKind::Cleared, "medals.cleared.name"),
-    (MedalKind::Flawless, "medals.flawless.name"),
-    (MedalKind::Fast, "medals.fast.name"),
-];
-const BAR_H: f32 = 10.0;
-
-fn card_height(model: &MenuModel, m: &CardMetrics) -> f32 {
-    let mut lines = 2.0;
-    if model.progress.medals_available > 0 {
-        lines += 2.0;
-        if m.kind_names {
-            lines += 0.5;
-        }
-    }
-    if model.progress.next_trail.is_some() {
-        lines += 1.5;
-    }
-    let button = if model.achievements.is_empty() {
-        0.0
-    } else {
-        m.button_h + m.pad * 0.5
-    };
-    2.0 * m.pad + lines * m.step + button
-}
+// ---- Progress strip ----------------------------------------------------------------------------
 
 fn high_score_label(model: &MenuModel) -> Label {
     Label::Template {
@@ -650,6 +604,9 @@ fn medal_total_label(model: &MenuModel) -> Label {
     }
 }
 
+const KINDS: [MedalKind; 3] = [MedalKind::Cleared, MedalKind::Flawless, MedalKind::Fast];
+const BAR_H: f32 = 10.0;
+
 /// The three medal pips with their counts, in three equal cells of `area`.
 fn medal_counts(layout: &mut PageLayout, model: &MenuModel, area: UiRect, pip: f32, size: u16) {
     let cell = area.w / KINDS.len() as f32;
@@ -658,7 +615,7 @@ fn medal_counts(layout: &mut PageLayout, model: &MenuModel, area: UiRect, pip: f
         model.progress.flawless,
         model.progress.fast,
     ];
-    for (i, ((kind, _), count)) in KINDS.into_iter().zip(counts).enumerate() {
+    for (i, (kind, count)) in KINDS.into_iter().zip(counts).enumerate() {
         let x = area.x + i as f32 * cell;
         let cy = area.y + area.h * 0.5;
         layout.decor.push(Decor::Pip {
@@ -693,109 +650,33 @@ fn achievements_widget(model: &MenuModel, rect: UiRect, size: u16) -> Widget {
     w
 }
 
-fn progress_card(layout: &mut PageLayout, model: &MenuModel, area: UiRect, m: &CardMetrics) {
-    layout.decor.push(Decor::Card(area));
-    let inner_x = area.x + m.pad;
-    let inner_w = area.w - 2.0 * m.pad;
-    let baseline = |top: f32| top + m.step * 0.65;
-    let line = |layout: &mut PageLayout, label, top, size, tone| {
-        layout.texts.push(text(
-            label,
-            inner_x,
-            baseline(top),
-            size,
-            Align::Left,
-            tone,
-            inner_w,
-        ));
-    };
-    // Lines shrink together when the card is shorter than it would like to be.
-    let wanted = card_height(model, m);
-    let squeeze = (area.h / wanted).min(1.0);
-    let step = m.step * squeeze;
-    let mut y = area.y + m.pad * squeeze;
-    line(
-        layout,
-        Label::Key("menu.home.progress.title"),
-        y - (m.step - step) * 0.5,
-        m.title,
-        Tone::Accent,
-    );
-    y += step;
-    if model.progress.medals_available > 0 {
-        line(layout, medal_total_label(model), y, m.line, Tone::Primary);
-        y += step;
-        medal_counts(
-            layout,
-            model,
-            UiRect::new(inner_x, y, inner_w, step),
-            m.pip,
-            m.line,
-        );
-        y += step;
-        if m.kind_names {
-            let cell = inner_w / KINDS.len() as f32;
-            for (i, (_, key)) in KINDS.into_iter().enumerate() {
-                layout.texts.push(text(
-                    Label::Key(key),
-                    inner_x + i as f32 * cell,
-                    y + step * 0.2,
-                    SIZE_CONTROLS,
-                    Align::Left,
-                    Tone::Dim,
-                    cell - 10.0,
-                ));
-            }
-            y += step * 0.5;
-        }
-    }
-    line(layout, high_score_label(model), y, m.line, Tone::Primary);
-    y += step;
-    if let Some(trail) = &model.progress.next_trail {
-        line(
-            layout,
-            Label::Template {
-                key: "menu.home.progress.next_trail",
-                args: vec![
-                    ("name", trail.name.clone()),
-                    ("have", trail.have.to_string()),
-                    ("need", trail.need.to_string()),
-                ],
-            },
-            y,
-            m.line,
-            Tone::Primary,
-        );
-        layout.decor.push(Decor::Bar {
-            rect: UiRect::new(inner_x, y + step * 1.0, inner_w, BAR_H),
-            frac: trail.have as f32 / trail.need.max(1) as f32,
-        });
-    }
-    if !model.achievements.is_empty() {
-        let rect = UiRect::new(
-            inner_x,
-            area.y + area.h - m.pad * squeeze - m.button_h,
-            inner_w,
-            m.button_h,
-        );
-        layout
-            .widgets
-            .push(achievements_widget(model, rect, m.line));
+/// Height of a progress strip whose medal lines take `lines_h`.
+fn strip_height(model: &MenuModel, lines_h: f32) -> f32 {
+    match model.progress.next_trail {
+        Some(_) => lines_h + STRIP_TRAIL_H,
+        None => lines_h,
     }
 }
 
-fn progress_strip(layout: &mut PageLayout, space: &Space, model: &MenuModel, area: UiRect) {
+fn progress_strip(
+    layout: &mut PageLayout,
+    space: &Space,
+    model: &MenuModel,
+    area: UiRect,
+    button: f32,
+) {
     const PAD: f32 = 18.0;
-    const BUTTON: f32 = 230.0;
     layout.decor.push(Decor::Card(area));
     let button_w = if model.achievements.is_empty() {
         0.0
     } else {
-        BUTTON + PAD
+        button + PAD
     };
     let x = area.x + PAD;
     let w = area.w - 2.0 * PAD - button_w;
-    let line_h = area.h / 3.0;
+    let trail_h = strip_height(model, 0.0);
+    let lines_h = area.h - trail_h;
+    let line_h = lines_h / 3.0;
     let at = |row: f32| area.y + line_h * row + line_h * 0.5 + SIZE_CONTROLS as f32 * 0.35;
     if model.progress.medals_available > 0 {
         layout.texts.push(text(
@@ -824,12 +705,36 @@ fn progress_strip(layout: &mut PageLayout, space: &Space, model: &MenuModel, are
         Tone::Primary,
         w,
     ));
+    if let Some(trail) = &model.progress.next_trail {
+        let top = area.y + lines_h;
+        let inner_w = area.w - 2.0 * PAD;
+        layout.texts.push(text(
+            Label::Template {
+                key: "menu.home.progress.next_trail",
+                args: vec![
+                    ("name", trail.name.clone()),
+                    ("have", trail.have.to_string()),
+                    ("need", trail.need.to_string()),
+                ],
+            },
+            x,
+            top + SIZE_CONTROLS as f32,
+            SIZE_CONTROLS,
+            Align::Left,
+            Tone::Primary,
+            inner_w,
+        ));
+        layout.decor.push(Decor::Bar {
+            rect: UiRect::new(x, top + SIZE_CONTROLS as f32 + 12.0, inner_w, BAR_H),
+            frac: trail.have as f32 / trail.need.max(1) as f32,
+        });
+    }
     if !model.achievements.is_empty() {
         let h = space.tap.max(72.0);
         let rect = UiRect::new(
-            area.x + area.w - PAD - BUTTON,
-            area.y + (area.h - h) * 0.5,
-            BUTTON,
+            area.x + area.w - PAD - button,
+            area.y + (lines_h - h) * 0.5,
+            button,
             h,
         );
         layout

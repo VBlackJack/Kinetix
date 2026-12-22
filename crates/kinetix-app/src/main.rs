@@ -1126,7 +1126,7 @@ async fn main() {
             },
             world.boss.is_some(),
         );
-        draw_backdrop(&Backdrop {
+        let scene = Backdrop {
             world: &world,
             theme,
             nebula: &neb_mat,
@@ -1135,7 +1135,8 @@ async fn main() {
             view: backdrop_drawn,
             time,
             reduce_motion,
-        });
+        };
+        draw_backdrop(&scene);
 
         // Dim the bars (screen space) so the playfield stays readable.
         set_default_camera();
@@ -1259,10 +1260,10 @@ async fn main() {
 
         if menu_visible {
             let behind = if screen == AppScreen::TitleMenu {
-                // The title screen covers the playfield with the plain backdrop.
+                // The title screen covers the playfield with its backdrop.
                 set_camera(&backdrop_camera);
-                draw_backdrop(&world, theme, &neb_mat, &starfield, backdrop_drawn, time);
-                MenuBackdrop::Title(None)
+                draw_backdrop(&scene);
+                MenuBackdrop::Title
             } else {
                 MenuBackdrop::Game
             };

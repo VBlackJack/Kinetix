@@ -20,6 +20,7 @@ use kinetix_core::config::ThemeDef;
 use kinetix_core::i18n::I18nCatalog;
 use macroquad::prelude::*;
 
+use super::canvas::CanvasProfile;
 use super::model::MenuModel;
 use super::shapes;
 use super::state::Menu;
@@ -73,9 +74,16 @@ const PILL_FRAME: f32 = 1.5;
 const DIM_TEXT_ALPHA: f32 = 0.66;
 const TRACK_ALPHA: f32 = 0.16;
 const PIP_OFF_ALPHA: f32 = 0.2;
-/// Dark shading under the title screen widgets, top and bottom.
-const SHADE_TOP: [u8; 4] = [5, 4, 15, 70];
-const SHADE_BOTTOM: [u8; 4] = [5, 4, 15, 225];
+/// Veils over the title painting. Home stays light: on landscape screens only the side of the
+/// menu column is shaded, on portrait screens the shade grows towards the bottom.
+const HOME_SIDE_SHADE: [u8; 4] = [5, 4, 15, 175];
+/// Share of the window width over which the side shade fades out.
+const HOME_SIDE_SHARE: f32 = 0.62;
+const HOME_TOP_SHADE: [u8; 4] = [5, 4, 15, 30];
+const HOME_BOTTOM_SHADE: [u8; 4] = [5, 4, 15, 185];
+/// The other pages are read rather than looked at.
+const PAGE_VEIL: [u8; 4] = [5, 4, 15, 165];
+const NO_SHADE: [u8; 4] = [5, 4, 15, 0];
 /// Halo of the focused widget: size, opacity, ease-in time and breathing rate.
 const GLOW_SPREAD: f32 = 6.0;
 const GLOW_ALPHA: f32 = 0.35;
@@ -87,11 +95,11 @@ const BAND_INSET: f32 = 8.0;
 
 /// What is behind the menu.
 #[derive(Clone, Copy)]
-pub enum MenuBackdrop<'a> {
+pub enum MenuBackdrop {
     /// The paused game, which is dimmed.
     Game,
-    /// The title screen: the picture if there is one, else what the caller already drew.
-    Title(Option<&'a Texture2D>),
+    /// The title screen, over the backdrop the caller has drawn.
+    Title,
 }
 
 /// Easing state of the focus highlight, kept between frames.
@@ -117,18 +125,6 @@ impl FocusAnim {
         let pulse = 1.0 - GLOW_PULSE_DEPTH * (0.5 - 0.5 * (age * GLOW_PULSE_RATE).cos());
         (1.0 - left * left) * pulse
     }
-}
-
-/// The smallest rectangle of the aspect of a `w` x `h` picture that covers `area`, centred.
-pub fn cover_rect(w: f32, h: f32, area: UiRect) -> UiRect {
-    let scale = (area.w / w.max(1.0)).max(area.h / h.max(1.0));
-    let (dw, dh) = (w * scale, h * scale);
-    UiRect::new(
-        area.x + (area.w - dw) * 0.5,
-        area.y + (area.h - dh) * 0.5,
-        dw,
-        dh,
-    )
 }
 
 fn rgba(c: [u8; 4]) -> Color {
@@ -756,34 +752,28 @@ impl Painter<'_> {
     }
 }
 
-/// Draws what is behind the widgets: the dimmed game, or the title picture and its shading.
-fn draw_behind(backdrop: MenuBackdrop, window: UiRect) {
+/// Draws what is behind the widgets: the dimmed game, or the veil over the title painting.
+fn draw_behind(backdrop: MenuBackdrop, window: UiRect, page: PageId, profile: CanvasProfile) {
+    let solid = |color: [u8; 4]| {
+        draw_rectangle(window.x, window.y, window.w, window.h, rgba(color));
+    };
     match backdrop {
-        MenuBackdrop::Game => {
-            draw_rectangle(window.x, window.y, window.w, window.h, rgba(DIM_COLOR));
+        MenuBackdrop::Game => solid(DIM_COLOR),
+        MenuBackdrop::Title if page != PageId::Home => solid(PAGE_VEIL),
+        MenuBackdrop::Title if profile == CanvasProfile::CompactPortrait => {
+            shapes::vertical_gradient(window, rgba(HOME_TOP_SHADE), rgba(HOME_BOTTOM_SHADE));
         }
-        MenuBackdrop::Title(picture) => {
-            if let Some(picture) = picture {
-                let r = cover_rect(picture.width(), picture.height(), window);
-                draw_texture_ex(
-                    picture,
-                    r.x,
-                    r.y,
-                    WHITE,
-                    DrawTextureParams {
-                        dest_size: Some(vec2(r.w, r.h)),
-                        ..Default::default()
-                    },
-                );
-            }
-            shapes::vertical_gradient(window, rgba(SHADE_TOP), rgba(SHADE_BOTTOM));
-        }
+        MenuBackdrop::Title => shapes::horizontal_gradient(
+            UiRect::new(window.x, window.y, window.w * HOME_SIDE_SHARE, window.h),
+            rgba(HOME_SIDE_SHADE),
+            rgba(NO_SHADE),
+        ),
     }
 }
 
 /// Per-frame drawing state the application supplies.
 pub struct MenuFrame<'a> {
-    pub backdrop: MenuBackdrop<'a>,
+    pub backdrop: MenuBackdrop,
     pub anim: &'a mut FocusAnim,
     /// Seconds since the start.
     pub time: f32,
@@ -816,8 +806,8 @@ pub fn draw_menu(
         target: vec2(window.x + window.w * 0.5, window.y + window.h * 0.5),
         ..Default::default()
     });
-    draw_behind(backdrop, window);
     let layout = menu.layout(model);
+    draw_behind(backdrop, window, layout.page, model.canvas.profile);
     if let Some(panel) = layout.panel {
         shapes::framed(
             panel,
@@ -889,15 +879,6 @@ mod tests {
                     < contrast_ratio(IDLE_PILL_COLOR, theme.text_primary)
             );
         }
-    }
-
-    #[test]
-    fn a_cover_rect_fills_the_area_and_keeps_the_aspect() {
-        let area = UiRect::new(0.0, 0.0, 400.0, 800.0);
-        let r = cover_rect(1600.0, 900.0, area);
-        assert!((r.h - 800.0).abs() < 0.01 && r.w >= area.w);
-        assert!((r.w / r.h - 1600.0 / 900.0).abs() < 0.001);
-        assert!((r.x + r.w * 0.5 - 200.0).abs() < 0.01);
     }
 
     #[test]
