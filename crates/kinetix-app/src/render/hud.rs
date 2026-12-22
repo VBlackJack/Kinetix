@@ -30,6 +30,7 @@ use crate::session::VictoryOutcome;
 use crate::tuning::*;
 use crate::vfx::{draw_rounded_rect, fit_font_size};
 use kinetix_app::daily::DailyState;
+use kinetix_app::menu::PageId;
 use kinetix_app::play_source::PlaySource;
 use kinetix_core::config::ThemeDef;
 use kinetix_core::i18n::{I18nCatalog, Language};
@@ -55,6 +56,8 @@ pub(crate) fn victory_sub_key(outcome: VictoryOutcome, touch_mode: bool) -> &'st
     match (outcome, touch_mode) {
         (VictoryOutcome::NextLevel, false) => "status.victory_sub",
         (VictoryOutcome::NextLevel, true) => "status.victory_sub_touch",
+        (VictoryOutcome::ToTitle(PageId::Daily), false) => "status.victory_sub_daily",
+        (VictoryOutcome::ToTitle(PageId::Daily), true) => "status.victory_sub_daily_touch",
         (VictoryOutcome::ToTitle(_), false) => "status.victory_sub_list",
         (VictoryOutcome::ToTitle(_), true) => "status.victory_sub_list_touch",
         (VictoryOutcome::ToEditor, false) => "status.victory_sub_editor",
@@ -81,6 +84,7 @@ pub(crate) fn next_step_key(
     match (input, victory) {
         (InputKind::Keyboard, true) => match outcome {
             VictoryOutcome::NextLevel => "status.victory_sub_keys",
+            VictoryOutcome::ToTitle(PageId::Daily) => "status.victory_sub_daily_keys",
             VictoryOutcome::ToTitle(_) => "status.victory_sub_list_keys",
             VictoryOutcome::ToEditor => "status.victory_sub_editor_keys",
         },
@@ -321,6 +325,23 @@ pub(crate) fn draw_dev_panel(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cleared_daily_announces_the_daily_page() {
+        let daily = VictoryOutcome::ToTitle(PageId::Daily);
+        let list = VictoryOutcome::ToTitle(PageId::Chapters);
+        for raw in [
+            include_str!("../../../../assets/locales/en.json"),
+            include_str!("../../../../assets/locales/fr.json"),
+        ] {
+            let i18n = I18nCatalog::from_json_str(raw).expect("catalog");
+            for input in [InputKind::Mouse, InputKind::Keyboard, InputKind::Touch] {
+                let key = next_step_key(SessionStatus::Victory, daily, input);
+                assert_ne!(key, next_step_key(SessionStatus::Victory, list, input));
+                assert_ne!(i18n.t(key), key, "missing {key}");
+            }
+        }
+    }
 
     #[test]
     fn only_campaign_boards_are_numbered_and_the_daily_shows_its_own_record() {
