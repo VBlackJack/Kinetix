@@ -27,7 +27,8 @@ pub(super) const TICK: Duration = Duration::from_millis(100);
 /// Time left to the system between dropping a failed stream and opening the next one.
 pub(super) const REOPEN_DELAY: Duration = Duration::from_millis(250);
 
-/// Time between two attempts when there is no device or it refuses to open.
+/// Time between two attempts when there is no device, it refuses to open, or its stream fails
+/// before asking for any data.
 pub(super) const RETRY_DELAY: Duration = Duration::from_millis(2500);
 
 /// How long a playing stream may go without asking for data before it is replaced. A lost device
@@ -114,7 +115,8 @@ impl Policy {
                     step(Action::Nothing, delay)
                 }
             }
-            State::Paused | State::Playing { .. } if failed => self.close(now),
+            State::Paused if failed => self.close(now, REOPEN_DELAY),
+            State::Playing { .. } if failed => self.close(now, reopen_wait(callbacks)),
             State::Paused => {
                 if wanted {
                     self.state = State::Playing {
@@ -139,7 +141,7 @@ impl Policy {
                 }
                 let moved_at = if callbacks == seen { moved_at } else { now };
                 if now.saturating_sub(moved_at) >= STALL_LIMIT {
-                    return self.close(now);
+                    return self.close(now, reopen_wait(callbacks));
                 }
                 self.state = State::Playing {
                     unwanted_since,
@@ -167,11 +169,21 @@ impl Policy {
         }
     }
 
-    fn close(&mut self, now: Duration) -> Step {
+    fn close(&mut self, now: Duration, wait: Duration) -> Step {
         self.state = State::Closed {
-            retry_at: now.saturating_add(REOPEN_DELAY),
+            retry_at: now.saturating_add(wait),
         };
         step(Action::Drop, REOPEN_DELAY)
+    }
+}
+
+/// Wait before replacing a stream that was asked to play. One that never asked for data would
+/// most likely fail the same way again: it is retried at the pace of a refused opening.
+fn reopen_wait(callbacks: u64) -> Duration {
+    if callbacks == 0 {
+        RETRY_DELAY
+    } else {
+        REOPEN_DELAY
     }
 }
 

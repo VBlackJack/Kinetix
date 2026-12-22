@@ -316,3 +316,33 @@ fn a_stream_that_always_fails_respects_the_delay_between_attempts() {
         }
     }
 }
+
+#[test]
+fn a_stream_that_never_asks_for_data_is_retried_at_the_slow_pace() {
+    for behaviour in [Behaviour::FailsAtOnce, Behaviour::Stalls] {
+        let mut bench = Bench::new(behaviour);
+        bench.run_for(seconds(60));
+        let drops = bench.times_of(Action::Drop);
+        let opens = bench.times_of(Action::Open);
+        assert!(opens.len() > 1, "{behaviour:?}");
+        for (dropped, reopened) in drops.iter().zip(opens.iter().skip(1)) {
+            assert_eq!(*reopened - *dropped, RETRY_DELAY, "{behaviour:?}");
+        }
+    }
+}
+
+#[test]
+fn a_stream_that_has_played_is_reopened_quickly_after_a_silent_one() {
+    let mut bench = Bench::new(Behaviour::FailsAtOnce);
+    bench.run_for(seconds(1));
+    bench.behaviour = Behaviour::Healthy;
+    bench.run_for(seconds(4));
+    assert!(bench.playing);
+    bench.failed = true;
+    let failed_at = bench.now;
+    bench.run_for(seconds(1));
+    assert_eq!(
+        bench.times_of(Action::Open).last(),
+        Some(&(failed_at + REOPEN_DELAY))
+    );
+}
