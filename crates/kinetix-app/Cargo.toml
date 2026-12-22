@@ -27,5 +27,9 @@ macroquad.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
+# The Windows sound output. The web build has the page's own sound and Linux has none.
+[target.'cfg(windows)'.dependencies]
+cpal.workspace = true
+
 [dev-dependencies]
 ttf-parser = "0.25"
