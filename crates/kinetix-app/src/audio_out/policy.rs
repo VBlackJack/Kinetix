@@ -27,9 +27,12 @@ pub(super) const TICK: Duration = Duration::from_millis(100);
 /// Time left to the system between dropping a failed stream and opening the next one.
 pub(super) const REOPEN_DELAY: Duration = Duration::from_millis(250);
 
-/// Time between two attempts when there is no device, it refuses to open, or its stream fails
-/// before asking for any data.
+/// Time between two attempts when there is no device, it refuses to open, or its stream dies
+/// before it has really played.
 pub(super) const RETRY_DELAY: Duration = Duration::from_millis(2500);
+
+/// Data callbacks from which a stream has really played: about half a second of 10 ms buffers.
+pub(super) const MIN_PLAYED_CALLBACKS: u64 = 50;
 
 /// How long a playing stream may go without asking for data before it is replaced. A lost device
 /// can leave a stream waiting for ever without reporting anything.
@@ -115,8 +118,9 @@ impl Policy {
                     step(Action::Nothing, delay)
                 }
             }
-            State::Paused if failed => self.close(now, REOPEN_DELAY),
-            State::Playing { .. } if failed => self.close(now, reopen_wait(callbacks)),
+            State::Paused | State::Playing { .. } if failed => {
+                self.close(now, reopen_wait(callbacks))
+            }
             State::Paused => {
                 if wanted {
                     self.state = State::Playing {
@@ -177,10 +181,10 @@ impl Policy {
     }
 }
 
-/// Wait before replacing a stream that was asked to play. One that never asked for data would
-/// most likely fail the same way again: it is retried at the pace of a refused opening.
+/// Wait before replacing a stream. One that dies before it has really played would most likely
+/// die the same way again: it is retried at the pace of a refused opening.
 fn reopen_wait(callbacks: u64) -> Duration {
-    if callbacks == 0 {
+    if callbacks < MIN_PLAYED_CALLBACKS {
         RETRY_DELAY
     } else {
         REOPEN_DELAY

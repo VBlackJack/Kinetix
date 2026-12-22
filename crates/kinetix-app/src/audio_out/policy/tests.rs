@@ -22,8 +22,12 @@ enum Behaviour {
     Healthy,
     Refuses,
     FailsAtOnce,
+    FailsAfterOneCallback,
     Stalls,
 }
+
+/// Time between two data callbacks of a healthy stream.
+const BUFFER: Duration = Duration::from_millis(10);
 
 /// Drives a policy the way the thread does, on a simulated clock.
 struct Bench {
@@ -82,8 +86,14 @@ impl Bench {
         self.now += delay;
         if self.playing {
             match self.behaviour {
-                Behaviour::Healthy => self.callbacks += 1,
+                Behaviour::Healthy => {
+                    self.callbacks += (delay.as_millis() / BUFFER.as_millis()) as u64;
+                }
                 Behaviour::FailsAtOnce => self.failed = true,
+                Behaviour::FailsAfterOneCallback => {
+                    self.callbacks = 1;
+                    self.failed = true;
+                }
                 Behaviour::Refuses | Behaviour::Stalls => {}
             }
         }
@@ -202,9 +212,12 @@ fn an_early_wake_does_not_shorten_the_pause_before_reopening() {
     };
     policy.step(inputs);
     policy.opened(inputs.now, true);
+    assert_eq!(policy.step(inputs).action, Action::Play);
+    inputs.callbacks = MIN_PLAYED_CALLBACKS;
     inputs.failed = true;
     assert_eq!(policy.step(inputs).action, Action::Drop);
     inputs.failed = false;
+    inputs.callbacks = 0;
     inputs.now = REOPEN_DELAY - Duration::from_millis(1);
     assert_eq!(
         policy.step(inputs),
@@ -345,4 +358,42 @@ fn a_stream_that_has_played_is_reopened_quickly_after_a_silent_one() {
         bench.times_of(Action::Open).last(),
         Some(&(failed_at + REOPEN_DELAY))
     );
+}
+
+#[test]
+fn a_stream_that_always_dies_after_one_callback_is_retried_at_the_slow_pace() {
+    let mut bench = Bench::new(Behaviour::FailsAfterOneCallback);
+    bench.run_for(seconds(60));
+    let drops = bench.times_of(Action::Drop);
+    let opens = bench.times_of(Action::Open);
+    assert!(opens.len() > 1);
+    for (dropped, reopened) in drops.iter().zip(opens.iter().skip(1)) {
+        assert_eq!(*reopened - *dropped, RETRY_DELAY);
+    }
+}
+
+#[test]
+fn a_stream_that_fails_while_paused_follows_the_same_rule() {
+    for (callbacks, wait) in [
+        (MIN_PLAYED_CALLBACKS - 1, RETRY_DELAY),
+        (MIN_PLAYED_CALLBACKS, REOPEN_DELAY),
+    ] {
+        let mut policy = Policy::new();
+        let mut inputs = Inputs {
+            now: Duration::ZERO,
+            wanted: true,
+            failed: false,
+            callbacks: 0,
+        };
+        policy.step(inputs);
+        policy.opened(inputs.now, true);
+        inputs.callbacks = callbacks;
+        inputs.failed = true;
+        assert_eq!(policy.step(inputs).action, Action::Drop);
+        inputs.failed = false;
+        inputs.now = wait - Duration::from_millis(1);
+        assert_eq!(policy.step(inputs).action, Action::Nothing, "{callbacks}");
+        inputs.now = wait;
+        assert_eq!(policy.step(inputs).action, Action::Open, "{callbacks}");
+    }
 }
