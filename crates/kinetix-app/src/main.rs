@@ -16,7 +16,9 @@
 
 mod audio;
 mod dev;
+mod editor_input;
 mod effects;
+mod hotkeys;
 mod input;
 mod render;
 mod resume;
@@ -26,12 +28,13 @@ mod tuning;
 mod vfx;
 
 use audio::{
-    is_touch_device, pointer_lock_active, poll_imported_level_code, request_import_level_code,
-    set_document_lang, set_pointer_bounds, set_resume_mask, share_level_code, sync_pointer_x,
-    SoundBank,
+    is_touch_device, pointer_lock_active, set_document_lang, set_pointer_bounds, set_resume_mask,
+    sync_pointer_x, SoundBank,
 };
-use dev::{push_sector_digit, resolve_sector, step_level, DevState, ProgressGuard};
+use dev::{handle_dev_keys, toggle_dev_mode, DevKeys, DevState, ProgressGuard};
+use editor_input::{handle_editor_input, EditorContext};
 use effects::{Effects, EventContext};
+use hotkeys::{handle_global_hotkeys, Hotkeys};
 #[cfg(not(target_arch = "wasm32"))]
 use input::set_native_cursor_grab;
 use input::{
@@ -48,10 +51,7 @@ use kinetix_app::satisfaction::{level_names, satisfaction_levels as combined_sat
 use kinetix_core::config::{GameConfig, LevelPack, ThemeRegistry};
 use kinetix_core::i18n::{I18nCatalog, Language};
 use kinetix_core::level_code::LevelCodeError;
-use kinetix_core::physics::{
-    BrickKind, GameEvent, GameWorld, PowerUpCapsule, SessionStatus, BUMPER_BRICK_HP, MAX_CAPSULES,
-    MOVING_BRICK_COLOR_IDX, MOVING_BRICK_HP, REGEN_BRICK_HP,
-};
+use kinetix_core::physics::{BrickKind, GameEvent, GameWorld, SessionStatus};
 use macroquad::prelude::*;
 use render::arena::{
     draw_arena_background, draw_backdrop, draw_balls, draw_boss_and_hazards, draw_bricks,
@@ -62,15 +62,13 @@ use render::touch::{draw_touch_overlay, TouchOverlayContext};
 use render::{
     arena_viewport_for_screen, backdrop_camera_target, backdrop_rect_for_layout,
     current_arena_pointer, in_game_letterbox, prewarm_font, screen_to_arena, LETTERBOX_COLOR,
-    MALUS_COLOR,
 };
 use resume::{mask_restart_confirm, resume_mask_for, MenuPlay};
 use session::{
     advance_after_victory, apply_session_pause_action, delete_library_level, enter_editor,
-    level_label, restart_current, resume_play_from_title, save_board_to_library, start_editor_test,
-    start_library_level, start_run_from_title, start_satisfaction, sync_progress,
-    victory_continues, victory_outcome, LibraryOutcome, PauseOutcome, RestartOutcome, SaveTracker,
-    Session, VictoryOutcome,
+    level_label, restart_current, start_editor_test, start_library_level, start_run_from_title,
+    start_satisfaction, sync_progress, victory_continues, victory_outcome, LibraryOutcome,
+    PauseOutcome, RestartOutcome, SaveTracker, Session, VictoryOutcome,
 };
 use title::{
     build_menu_model, build_worlds, is_sector_unlocked, open_menu_page, pointer_frame,
@@ -212,18 +210,6 @@ fn toggle_editor(
 /// True when the editor key would throw away a campaign run that is still going on.
 fn editor_would_end_run(screen: AppScreen, source: PlaySource, status: SessionStatus) -> bool {
     screen == AppScreen::InGame && source == PlaySource::Campaign && !is_end_status(status)
-}
-
-/// False for the Up / Down keys while a menu is shown: they move the menu focus there, they do not
-/// select a developer power-up.
-fn dev_key_cycles_powerup(key: KeyCode, menu_shown: bool) -> bool {
-    !(menu_shown && matches!(key, KeyCode::Up | KeyCode::Down))
-}
-
-/// True when any of `keys` was pressed this frame and may cycle the developer power-up.
-fn dev_powerup_pressed(keys: &[KeyCode], menu_shown: bool) -> bool {
-    keys.iter()
-        .any(|&key| dev_key_cycles_powerup(key, menu_shown) && is_key_pressed(key))
 }
 
 /// Sound of what a world update did to the run.
@@ -394,159 +380,38 @@ async fn main() {
             screen == AppScreen::TitleMenu,
         );
 
-        // Global hotkeys
-        if is_key_pressed(KeyCode::F1) {
-            theme_idx = (theme_idx + 1) % theme_reg.themes.len();
-            save_tracker.persist(&world, theme_idx, lang == Language::Fr, now_sec);
-        }
-        if is_key_pressed(KeyCode::F2) {
-            lang = lang.next();
-            set_document_lang(lang == Language::Fr);
-            save_tracker.persist(&world, theme_idx, lang == Language::Fr, now_sec);
-        }
-        if LEVEL_CHEAT_ENABLED && is_key_pressed(KeyCode::F3) {
-            let next_lvl = (world.current_level_idx + 1) % level_pack.levels.len();
-            world.load_level(next_lvl, &level_pack.levels);
-            session.source = PlaySource::Campaign;
-            screen = AppScreen::InGame;
-        }
-        if is_key_pressed(KeyCode::F4) {
-            if editor_would_end_run(screen, session.source, world.status) {
-                effects.push_toast(i18n.t("editor.run_in_progress"), MALUS_COLOR);
-            } else if let Some(err) = toggle_editor(&mut screen, &mut session, &mut world) {
-                effects.push_error(i18n, &err);
-            }
-        }
-        if is_key_pressed(KeyCode::Tab) {
-            if menu.renderer_dirty() {
-                save_tracker.persist(&world, theme_idx, lang == Language::Fr, now_sec);
-            }
-            screen = match screen {
-                AppScreen::TitleMenu => AppScreen::InGame,
-                _ => AppScreen::TitleMenu,
-            };
-            if screen == AppScreen::TitleMenu {
-                menu.open_home(arena_pointer);
-            } else if screen == AppScreen::InGame {
-                resume_play_from_title(&mut session, &world);
-                // Play comes back by keyboard: the paddle waits for the pointer to move.
-                touch_override_active = true;
-                grab_state.grab_session_live = true;
-            }
-        }
-        // Key codes are physical: [M] sits where QWERTY has [;] on an AZERTY keyboard.
-        if is_key_pressed(KeyCode::M) || is_key_pressed(KeyCode::Semicolon) {
-            sfx.muted = !sfx.muted;
-            persist_audio_settings(&sfx, reduce_motion);
-        }
-        if is_key_pressed(KeyCode::B) {
-            sfx.music_enabled = !sfx.music_enabled;
-            persist_audio_settings(&sfx, reduce_motion);
-        }
-        if is_key_pressed(KeyCode::F6) {
-            reduce_motion = !reduce_motion;
-            if reduce_motion {
-                effects.clear_motion();
-            }
-            persist_audio_settings(&sfx, reduce_motion);
-        }
+        handle_global_hotkeys(Hotkeys {
+            screen: &mut screen,
+            session: &mut session,
+            world: &mut world,
+            levels: &level_pack.levels,
+            theme_idx: &mut theme_idx,
+            theme_count: theme_reg.themes.len(),
+            lang: &mut lang,
+            i18n,
+            menu: &mut menu,
+            sfx: &mut sfx,
+            reduce_motion: &mut reduce_motion,
+            effects: &mut effects,
+            save_tracker: &mut save_tracker,
+            grab_state: &mut grab_state,
+            touch_override_active: &mut touch_override_active,
+            arena_pointer,
+            now_sec,
+        });
 
-        // Hidden developer mode (Ctrl+Shift+D): never persisted, never advertised.
-        let chord_held = (is_key_down(KeyCode::LeftControl) || is_key_down(KeyCode::RightControl))
-            && (is_key_down(KeyCode::LeftShift) || is_key_down(KeyCode::RightShift));
-        let dev_toggled = chord_held && is_key_pressed(DEV_TOGGLE_KEY);
-        if dev_toggled {
-            dev_state.toggle();
-            let toast_key = if dev_state.active {
-                "dev.toast.on"
-            } else {
-                "dev.toast.off"
-            };
-            effects.push_toast(i18n.t(toast_key), theme.text_accent);
-        }
-        let mut dev_enter_consumed = false;
-        let mut dev_esc_consumed = false;
-        if dev_state.active {
-            let level_count = level_pack.levels.len();
-            let mut jump_to: Option<usize> = None;
-            // A jump would discard the editor board, so number entry is limited to the title and the game.
-            let entry_screen = screen != AppScreen::Editor;
-            if is_key_pressed(DEV_HELP_KEY) {
-                dev_state.help_visible = !dev_state.help_visible;
-            }
-            if entry_screen {
-                for (key, digit) in DEV_DIGIT_KEYS {
-                    if is_key_pressed(key) {
-                        push_sector_digit(&mut dev_state.buffer, digit);
-                    }
-                }
-            } else {
-                dev_state.buffer.clear();
-            }
-            if is_key_pressed(KeyCode::Backspace) {
-                dev_state.buffer.pop();
-            }
-            if is_key_pressed(KeyCode::Escape) && !dev_state.buffer.is_empty() {
-                dev_state.buffer.clear();
-                dev_esc_consumed = true;
-            }
-            if is_key_pressed(KeyCode::Enter) && !dev_state.buffer.is_empty() {
-                dev_enter_consumed = true;
-                jump_to = resolve_sector(&dev_state.buffer, level_count);
-                dev_state.buffer.clear();
-            }
-            if screen == AppScreen::InGame {
-                if is_key_pressed(DEV_PREV_LEVEL_KEY) {
-                    jump_to = Some(step_level(world.current_level_idx, level_count, false));
-                }
-                if is_key_pressed(DEV_NEXT_LEVEL_KEY) {
-                    jump_to = Some(step_level(world.current_level_idx, level_count, true));
-                }
-            }
-            if let Some(idx) = jump_to {
-                if world.lives == 0 {
-                    world.lives = world.config.gameplay.initial_lives;
-                }
-                world.load_level(idx, &level_pack.levels);
-                session.source = PlaySource::Campaign;
-                screen = AppScreen::InGame;
-            }
-            if screen == AppScreen::InGame {
-                let menu_shown = menu_is_visible(screen, world.status);
-                if dev_powerup_pressed(&DEV_POWERUP_PREV_KEYS, menu_shown) {
-                    dev_state.cycle_powerup(false);
-                }
-                if dev_powerup_pressed(&DEV_POWERUP_NEXT_KEYS, menu_shown) {
-                    dev_state.cycle_powerup(true);
-                }
-                if is_key_pressed(DEV_APPLY_KEY) {
-                    // Same path as a caught capsule: apply, then raise the pickup event.
-                    let kind = dev_state.selected_kind();
-                    world.apply_powerup(kind);
-                    events.push(GameEvent::PowerUpCollected {
-                        kind,
-                        x: world.paddle_x,
-                        y: world.config.arena.paddle_y,
-                    });
-                }
-                if is_key_pressed(DEV_DROP_KEY) && world.capsules.len() < MAX_CAPSULES {
-                    let (min_cx, max_cx) = world.capsule_x_bounds();
-                    world.capsules.push(PowerUpCapsule {
-                        x: world.paddle_x.clamp(min_cx, max_cx),
-                        y: world.config.arena.paddle_y - DEV_DROP_OFFSET_Y,
-                        radius: world.config.gameplay.powerup_radius,
-                        kind: dev_state.selected_kind(),
-                    });
-                }
-                if is_key_pressed(DEV_INVULNERABLE_KEY) {
-                    dev_state.invulnerable = !dev_state.invulnerable;
-                }
-                if is_key_pressed(DEV_CLEAR_KEY) {
-                    world.bricks.clear();
-                    world.boss = None;
-                }
-            }
-        }
+        let dev_toggled = toggle_dev_mode(&mut dev_state, &mut effects, i18n, theme);
+        let DevKeys {
+            enter_consumed: dev_enter_consumed,
+            esc_consumed: dev_esc_consumed,
+        } = handle_dev_keys(
+            &mut dev_state,
+            &mut world,
+            &mut session,
+            &mut screen,
+            &mut events,
+            &level_pack.levels,
+        );
         sync_progress(&mut progress_guard, &dev_state, &mut world, session.source);
 
         let rt_w = (screen_width() * miniquad::window::dpi_scale()).max(MIN_RENDER_W) as u32;
@@ -782,111 +647,18 @@ async fn main() {
                     grab_state.grab_session_live = true;
                 }
             }
-            AppScreen::Editor => {
-                for (idx, key) in [
-                    KeyCode::Key1,
-                    KeyCode::Key2,
-                    KeyCode::Key3,
-                    KeyCode::Key4,
-                    KeyCode::Key5,
-                    KeyCode::Key6,
-                ]
-                .iter()
-                .enumerate()
-                {
-                    if is_key_pressed(*key) {
-                        let hp = if idx >= 4 { 2 } else { 1 };
-                        editor_brush = BrickKind::Standard {
-                            hp,
-                            max_hp: hp,
-                            color_idx: idx,
-                        };
-                    }
-                }
-                if is_key_pressed(KeyCode::E) {
-                    editor_brush = BrickKind::Explosive;
-                }
-                if is_key_pressed(KeyCode::H) || is_key_pressed(KeyCode::GraveAccent) {
-                    editor_brush = BrickKind::Indestructible;
-                }
-                if is_key_pressed(KeyCode::T) {
-                    editor_brush = BrickKind::Portal;
-                }
-                if is_key_pressed(KeyCode::G) {
-                    editor_brush = BrickKind::Ghost { revealed: false };
-                }
-                if is_key_pressed(KeyCode::V) {
-                    editor_brush = BrickKind::Moving {
-                        hp: MOVING_BRICK_HP,
-                        color_idx: MOVING_BRICK_COLOR_IDX,
-                    };
-                }
-                if is_key_pressed(KeyCode::U) {
-                    editor_brush = BrickKind::Bumper {
-                        hp: BUMPER_BRICK_HP,
-                    };
-                }
-                if is_key_pressed(KeyCode::R) {
-                    editor_brush = BrickKind::Regenerating { hp: REGEN_BRICK_HP };
-                }
-                if is_key_pressed(KeyCode::C) {
-                    world.clear_bricks();
-                }
-                if is_key_pressed(KeyCode::X) {
-                    let code = world.export_level_code();
-                    let shared = share_level_code(
-                        &code,
-                        i18n.t("editor.share_prompt"),
-                        i18n.t("touch.modal_copy"),
-                        i18n.t("touch.modal_cancel"),
-                    );
-                    let (key, color) = if shared {
-                        ("editor.exported", theme.text_accent)
-                    } else {
-                        ("editor.export_failed", MALUS_COLOR)
-                    };
-                    effects.push_toast(i18n.t(key), color);
-                }
-                if is_key_pressed(KeyCode::S) {
-                    let loaded = library.refresh_from(read_stored_library());
-                    let outcome = save_board_to_library(
-                        &mut library,
-                        loaded,
-                        world.export_level_code(),
-                        i18n.t("menu.library.label.default_name"),
-                        save_library,
-                    );
-                    effects.push_library_toast(i18n, theme, &outcome);
-                }
-                if is_key_pressed(KeyCode::I) {
-                    request_import_level_code(
-                        i18n.t("editor.paste_prompt"),
-                        i18n.t("touch.modal_placeholder"),
-                        i18n.t("touch.modal_import"),
-                        i18n.t("touch.modal_cancel"),
-                    );
-                }
-                if let Some(imported) = poll_imported_level_code() {
-                    match imported {
-                        Ok(code) => match world.import_level_code(&code) {
-                            Ok(()) => {
-                                effects.push_toast(i18n.t("editor.imported"), theme.text_accent)
-                            }
-                            Err(err) => effects.push_error(i18n, &err),
-                        },
-                        Err(err) => effects.push_error(i18n, &err),
-                    }
-                }
-                let new_press = is_mouse_button_pressed(MouseButton::Left)
-                    || is_mouse_button_pressed(MouseButton::Right);
-                if paint_gate.update(new_press) {
-                    if is_mouse_button_down(MouseButton::Left) {
-                        world.paint_brick_at(world_mx, world_my, Some(editor_brush));
-                    } else if is_mouse_button_down(MouseButton::Right) {
-                        world.paint_brick_at(world_mx, world_my, None);
-                    }
-                }
-            }
+            AppScreen::Editor => handle_editor_input(
+                EditorContext {
+                    world: &mut world,
+                    brush: &mut editor_brush,
+                    paint_gate: &mut paint_gate,
+                    library: &mut library,
+                    effects: &mut effects,
+                    i18n,
+                    theme,
+                },
+                (world_mx, world_my),
+            ),
             AppScreen::InGame => {
                 let touch_res = touch_deck.update_if(
                     world.status == SessionStatus::Playing && touch_mode,
@@ -1578,16 +1350,5 @@ mod tests {
         assert_eq!(run_sound(Playing, GameOver, 1, 0), Some(RunSound::GameOver));
         assert_eq!(run_sound(GameOver, GameOver, 0, 0), None);
         assert_eq!(run_sound(Victory, Victory, 3, 3), None);
-    }
-
-    #[test]
-    fn up_and_down_cycle_the_dev_powerup_only_when_no_menu_is_shown() {
-        for key in [KeyCode::Up, KeyCode::Down] {
-            assert!(dev_key_cycles_powerup(key, false));
-            assert!(!dev_key_cycles_powerup(key, true));
-        }
-        for key in [KeyCode::LeftBracket, KeyCode::RightBracket] {
-            assert!(dev_key_cycles_powerup(key, true));
-        }
     }
 }
