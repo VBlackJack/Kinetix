@@ -19,6 +19,7 @@
         "continue": "CONTINUER"
       },
       "daily": {
+        "play_today": "À JOUER",
         "done": "RÉUSSI - SÉRIE {count}",
         "streak": "SÉRIE {count}"
       },

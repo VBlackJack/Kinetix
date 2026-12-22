@@ -19,6 +19,7 @@
         "continue": "CONTINUE"
       },
       "daily": {
+        "play_today": "PLAY TODAY",
         "done": "DONE - STREAK {count}",
         "streak": "STREAK {count}"
       },

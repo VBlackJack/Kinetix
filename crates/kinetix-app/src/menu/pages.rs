@@ -383,6 +383,15 @@ pub(super) fn build(layout: &mut PageLayout, model: &MenuModel, list_page: usize
 
 // ---- Home --------------------------------------------------------------------------------------
 
+/// The line under the daily entry: a player without a streak is invited, not told "0".
+fn daily_line_key(done_today: bool, streak: u32) -> &'static str {
+    match (done_today, streak) {
+        (true, _) => "menu.home.daily.done",
+        (false, 0) => "menu.home.daily.play_today",
+        (false, _) => "menu.home.daily.streak",
+    }
+}
+
 /// The actions of the Home page, the primary one excluded.
 fn home_entries(model: &MenuModel) -> Vec<(Label, Option<Label>, Activation)> {
     let entry = |key, activation| (Label::Key(key), None, activation);
@@ -391,11 +400,7 @@ fn home_entries(model: &MenuModel) -> Vec<(Label, Option<Label>, Activation)> {
         Activation::Navigate(PageId::Chapters),
     )];
     if let Some(daily) = &model.daily {
-        let key = if daily.done_today {
-            "menu.home.daily.done"
-        } else {
-            "menu.home.daily.streak"
-        };
+        let key = daily_line_key(daily.done_today, daily.streak);
         entries.push((
             Label::Key("menu.home.button.daily"),
             Some(Label::Template {
@@ -1907,6 +1912,13 @@ fn build_achievements(layout: &mut PageLayout, space: &Space, model: &MenuModel)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_player_without_a_streak_is_invited_to_play_the_daily() {
+        assert_eq!(daily_line_key(false, 0), "menu.home.daily.play_today");
+        assert_eq!(daily_line_key(false, 2), "menu.home.daily.streak");
+        assert_eq!(daily_line_key(true, 1), "menu.home.daily.done");
+    }
     use crate::menu::canvas::MenuCanvas;
     use crate::menu::model::{
         AchievementRow, ContinueInfo, DailyInfo, LibraryEntry, NextTrail, SectorRow, TrailInfo,
