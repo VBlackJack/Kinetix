@@ -1456,6 +1456,7 @@ async fn main() {
             level_number,
             level_name,
             theme,
+            renderer_auto: profile.auto_renderer,
             i18n,
             lang,
             font: &ui_font,

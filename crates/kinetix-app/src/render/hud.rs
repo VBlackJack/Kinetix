@@ -127,6 +127,8 @@ pub(crate) struct HudContext<'a> {
     pub(crate) level_number: usize,
     pub(crate) level_name: &'a str,
     pub(crate) theme: &'a ThemeDef,
+    /// The renderer follows the world: the hints say so instead of naming the one drawn.
+    pub(crate) renderer_auto: bool,
     pub(crate) i18n: &'a I18nCatalog,
     pub(crate) lang: Language,
     pub(crate) font: &'a Font,
