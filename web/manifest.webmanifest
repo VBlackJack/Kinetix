@@ -1,0 +1,14 @@
+{
+  "name": "KINETIX",
+  "short_name": "KINETIX",
+  "description": "A neon brick breaker with power-ups, bosses and a chapter campaign.",
+  "start_url": ".",
+  "scope": ".",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#08061a",
+  "theme_color": "#08061a",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ]
+}
