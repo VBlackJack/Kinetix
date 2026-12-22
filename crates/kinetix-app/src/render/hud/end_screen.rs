@@ -17,7 +17,7 @@
 //! The result card shown when a board is won or the run is over.
 
 use super::{next_step_key, HudContext};
-use crate::render::{fit_ui_size, rgba, text_width, txt, txt_centered, wrap_text};
+use crate::render::{fit_ui_size, rgba, text_width, txt_centered, txt_flat, wrap_text};
 use crate::tuning::*;
 use crate::vfx::draw_rounded_rect;
 use kinetix_app::daily::format_time;
@@ -353,7 +353,7 @@ pub(super) fn draw_end_screen(ctx: &HudContext, bounds: Rect, style: &CardStyle)
 
     for line in &next_lines {
         let lx = cx - text_width(font, line, style.line) * 0.5;
-        txt(font, line, lx, top + f32::from(style.line), style.line, pri);
+        txt_flat(font, line, lx, top + f32::from(style.line), style.line, pri);
         top += line_h(style.line);
     }
 }

@@ -21,7 +21,7 @@ use super::banners::{draw_banners, SCREEN_BANNER};
 use super::bar::{draw_gauge, draw_lives};
 use super::end_screen::{draw_end_screen, SCREEN_CARD};
 use super::{ball_waiting, perf_badge, HudContext, HudState};
-use crate::render::{fit_ui_size, rgba, text_width, txt, txt_centered, txt_scaled, wrap_text};
+use crate::render::{fit_ui_size, rgba, text_width, txt_centered, txt_flat, txt_scaled, wrap_text};
 use crate::tuning::*;
 use crate::vfx::draw_rounded_rect;
 use kinetix_core::physics::SessionStatus;
@@ -110,7 +110,7 @@ fn main_row(ctx: &HudContext, r: Rect, baseline: f32) {
     let pri = rgba(ctx.theme.text_primary);
     let x = r.x + TOUCH_HUD_INNER;
     let score = format!("{:07}", ctx.world.score);
-    txt(ctx.font, &score, x, baseline, TOUCH_VALUE_SIZE, pri);
+    txt_flat(ctx.font, &score, x, baseline, TOUCH_VALUE_SIZE, pri);
 
     let icon = vec2(TOUCH_LIFE_W, TOUCH_LIFE_H);
     let icons = ctx.world.lives.min(HUD_LIFE_ICONS_MAX) as f32;
@@ -128,6 +128,29 @@ fn main_row(ctx: &HudContext, r: Rect, baseline: f32) {
         TOUCH_TEXT_MIN_SIZE,
     );
 
+    let mut lives_x = lives_x;
+    if r.w >= TOUCH_WIDE_STRIP_W && r.h < TOUCH_TWO_ROWS_H {
+        // A wide single row has room for the vortex gauge and the combo beside the lives.
+        let gauge = Rect::new(
+            lives_x - TOUCH_STRIP_GAUGE_W - 2.0 * TOUCH_HUD_INNER,
+            baseline - TOUCH_GAUGE_H - 2.0,
+            TOUCH_STRIP_GAUGE_W,
+            TOUCH_GAUGE_H,
+        );
+        draw_gauge(ctx, gauge);
+        lives_x = gauge.x - TOUCH_COMBO_ROOM * 2.0;
+        if ctx.world.combo > 1 {
+            txt_scaled(
+                ctx.font,
+                &format!("x{}", ctx.world.combo),
+                gauge.x - TOUCH_COMBO_ROOM,
+                baseline,
+                MOBILE_FONT_SIZE,
+                ctx.state.combo_scale(),
+                rgba(ctx.theme.text_accent),
+            );
+        }
+    }
     let left = x + text_width(ctx.font, &score, TOUCH_VALUE_SIZE);
     let sector = format!("{} {}", ctx.i18n.t("hud.level"), ctx.level_number);
     let room = lives_x - left - 2.0 * TOUCH_HUD_INNER;
@@ -154,7 +177,7 @@ fn top_bar(ctx: &HudContext, r: Rect) {
     let baseline = r.y + r.h * 0.82;
     let x = r.x + TOUCH_HUD_INNER;
     let best = format!("{} {}", ctx.i18n.t("hud.high_score"), ctx.world.high_score);
-    txt(
+    txt_flat(
         ctx.font,
         &best,
         x,
@@ -352,7 +375,7 @@ fn hint_box(ctx: &HudContext, text: &str, cx: f32, y: f32, max_w: f32, color: Co
 
 /// The hint suggesting landscape play, closed by a tap on it or after a while.
 fn rotate_hint(ctx: &HudContext, state: &mut HudState, screen: &TouchScreen, y: f32) {
-    if !state.rotate_hint_visible() || y + TOUCH_ROTATE_H > screen.deck_top {
+    if !state.rotate_hint_visible() {
         return;
     }
     state.hint_age += get_frame_time();
@@ -388,7 +411,7 @@ fn rotate_hint(ctx: &HudContext, state: &mut HudState, screen: &TouchScreen, y: 
     });
     let first = r.y + r.h * 0.5 - (lines.len() as f32 - 1.0) * TOUCH_LABEL_DY * 0.5 + 5.0;
     for (i, line) in lines.iter().enumerate() {
-        txt(
+        txt_flat(
             ctx.font,
             line,
             r.x + TOUCH_HUD_INNER,
@@ -423,7 +446,7 @@ pub(crate) fn draw_touch_hud(ctx: &HudContext, state: &mut HudState, screen: &To
         let badge = perf_badge(ctx);
         let y = screen.arena.y + screen.arena.h - 6.0;
         let acc = rgba(ctx.theme.text_accent);
-        txt(
+        txt_flat(
             ctx.font,
             &badge,
             screen.arena.x + 6.0,
@@ -442,12 +465,13 @@ pub(crate) fn draw_touch_hud(ctx: &HudContext, state: &mut HudState, screen: &To
             // Portrait has room under the arena; landscape writes over its quiet lower part.
             let below = arena.y + arena.h + TOUCH_HUD_INNER;
             let banner_y = if portrait { below } else { arena.y + 4.0 };
-            draw_banners(ctx, cx, banner_y, arena.w, &SCREEN_BANNER);
-            let mut y = if portrait {
-                below + 2.0 * TOUCH_BANNER_H * BANNER_STACK_STEP
+            let under_banners = draw_banners(ctx, cx, banner_y, arena.w, &SCREEN_BANNER);
+            let y = if portrait {
+                under_banners
             } else {
                 arena.y + arena.h * TOUCH_HINT_LANDSCAPE_RATIO
             };
+            let mut hint_bottom = y;
             let key = if ball_waiting(ctx.world) {
                 Some("touch.launch_hint")
             } else if ctx.world.laser_active {
@@ -457,11 +481,14 @@ pub(crate) fn draw_touch_hud(ctx: &HudContext, state: &mut HudState, screen: &To
             };
             if let Some(key) = key {
                 let color = rgba(ctx.theme.text_primary);
-                hint_box(ctx, ctx.i18n.t(key), cx, y, arena.w, color);
+                hint_bottom += hint_box(ctx, ctx.i18n.t(key), cx, y, arena.w, color);
             }
             if portrait {
-                y += TOUCH_HINT_SLOT_H;
-                rotate_hint(ctx, state, screen, y);
+                // Anchored above the controls, so it stays put while banners come and go.
+                let anchor = screen.deck_top - TOUCH_ROTATE_H - TOUCH_HUD_INNER;
+                if anchor >= hint_bottom {
+                    rotate_hint(ctx, state, screen, anchor);
+                }
             }
         }
         SessionStatus::Victory | SessionStatus::GameOver => {

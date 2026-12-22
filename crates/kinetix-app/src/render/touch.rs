@@ -16,7 +16,7 @@
 
 //! The touch deck drawn over the game on touch screens.
 
-use super::{rgba, txt};
+use super::{rgba, txt_flat};
 use crate::input::{TouchDeckLayout, TouchDeckState};
 use crate::tuning::*;
 use crate::vfx::{draw_rounded_rect, fit_font_size, BADGE_FONT_SIZE_MIN};
@@ -58,7 +58,7 @@ pub(crate) fn draw_touch_button(
         (rect.w - 12.0).max(24.0),
     );
     let dims = measure_text(label, Some(font), size, 1.0);
-    txt(
+    txt_flat(
         font,
         label,
         rect.x + (rect.w - dims.width) * 0.5,

@@ -259,8 +259,23 @@ pub(crate) fn wrap_text(text: &str, limit: f32, measure: impl Fn(&str) -> f32) -
     lines
 }
 
+/// Text without the drop shadow, for text on opaque panels, where the shadow only blurs it.
+pub(crate) fn txt_flat(font: &Font, text: &str, x: f32, y: f32, size: u16, color: Color) {
+    draw_text_ex(
+        text,
+        x,
+        y,
+        TextParams {
+            font: Some(font),
+            font_size: size,
+            color,
+            ..Default::default()
+        },
+    );
+}
+
 pub(crate) fn txt_centered(font: &Font, text: &str, cx: f32, y: f32, size: u16, color: Color) {
-    txt(
+    txt_flat(
         font,
         text,
         cx - text_width(font, text, size) * 0.5,

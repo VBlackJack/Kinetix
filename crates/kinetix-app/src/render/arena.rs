@@ -31,12 +31,18 @@ pub(crate) fn draw_arena_background(
     theme: &ThemeDef,
     warp_grid: &WarpGrid,
     chromatic_pulse: f32,
+    painted: bool,
 ) {
     let w = world.config.arena.width;
     let h = world.config.arena.height;
     let acc = rgba(theme.paddle_accent);
 
-    warp_grid.draw(rgba(theme.grid_color), acc);
+    let mut grid = rgba(theme.grid_color);
+    if painted {
+        // The grid stays for the ripples without fighting the painting.
+        grid.a *= ART_GRID_ALPHA_SCALE;
+    }
+    warp_grid.draw(grid, acc);
 
     if chromatic_pulse > 0.01 {
         let shift = chromatic_pulse * 6.0;
@@ -109,6 +115,8 @@ pub(crate) fn draw_hazards(world: &GameWorld, theme: &ThemeDef) {
             h.radius * 2.0,
             Color::new(haz_col.r, haz_col.g, haz_col.b, 0.35),
         );
+        // A dark ring keeps the shot apart from bright scenery.
+        draw_circle(h.x, h.y, h.radius * 1.5, HAZARD_RIM_COLOR);
         draw_circle(h.x, h.y, h.radius, haz_col);
         draw_circle(h.x, h.y, h.radius * 0.45, WHITE);
     }

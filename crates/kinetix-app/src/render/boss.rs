@@ -14,8 +14,8 @@
  * limitations under the License.
  */
 
-//! The boss: a silhouette per world inside its hitbox (or the world sprite), its name and its
-//! health bar.
+//! The boss: the sprite of its world (or a drawn silhouette while there is none), its name and
+//! its health bar.
 
 use super::world::BossShape;
 use super::{rgba, txt};
@@ -334,10 +334,53 @@ fn silhouette(shape: BossShape, r: Rect, p: &Palette, time: f32) {
     }
 }
 
+/// Where a sprite of `tex_w` x `tex_h` pixels is drawn: centred on the hitbox and a little wider,
+/// so the hull matches the hitbox while spikes and guns stick out.
+fn sprite_rect(hitbox: Rect, tex_w: f32, tex_h: f32) -> Rect {
+    let w = hitbox.w * BOSS_SPRITE_SCALE;
+    let h = w * tex_h / tex_w.max(1.0);
+    Rect::new(
+        hitbox.x + (hitbox.w - w) * 0.5,
+        hitbox.y + (hitbox.h - h) * 0.5,
+        w,
+        h,
+    )
+}
+
+fn draw_sprite(texture: &Texture2D, r: Rect, tint: Color) {
+    draw_texture_ex(
+        texture,
+        r.x,
+        r.y,
+        tint,
+        DrawTextureParams {
+            dest_size: Some(vec2(r.w, r.h)),
+            ..Default::default()
+        },
+    );
+}
+
+/// Glow gathering on the core and the guns of a sprite as a volley gets close; call with the
+/// additive material bound.
+fn telegraph_glow(r: Rect, strength: f32, color: Color) {
+    let spots = [
+        (0.5, BOSS_SPRITE_CORE_Y, BOSS_GLOW_CORE_RADIUS),
+        (BOSS_GUN_LEFT, BOSS_SPRITE_GUN_Y, BOSS_GLOW_GUN_RADIUS),
+        (BOSS_GUN_RIGHT, BOSS_SPRITE_GUN_Y, BOSS_GLOW_GUN_RADIUS),
+    ];
+    for (fx, fy, radius) in spots {
+        let (x, y) = (r.x + r.w * fx, r.y + r.h * fy);
+        let radius = radius * (0.4 + 0.6 * strength);
+        draw_circle(x, y, radius, faded(color, 0.45 * strength));
+        draw_circle(x, y, radius * 0.45, faded(WHITE, 0.8 * strength));
+    }
+}
+
 pub(crate) struct BossView<'a> {
     pub(crate) boss: &'a BossEntity,
     pub(crate) shape: BossShape,
     pub(crate) sprite: Option<&'a Texture2D>,
+    pub(crate) additive: &'a Material,
     pub(crate) name: &'a str,
     pub(crate) theme: &'a ThemeDef,
     pub(crate) font: &'a Font,
@@ -349,6 +392,7 @@ pub(crate) fn draw_boss(view: &BossView) {
         boss,
         shape,
         sprite,
+        additive,
         name,
         theme,
         font,
@@ -369,31 +413,36 @@ pub(crate) fn draw_boss(view: &BossView) {
     let accent = rgba(theme.paddle_accent);
     let area = Rect::new(boss.x, boss.y, boss.w, boss.h);
 
-    // Warning halo while an attack is announced.
-    if stance.telegraph > 0.0 {
-        let grow = BOSS_TELEGRAPH_GROW * stance.telegraph;
-        draw_rounded_rect(
-            area.x - grow,
-            area.y - grow,
-            area.w + grow * 2.0,
-            area.h + grow * 2.0,
-            grow + 8.0,
-            faded(rgba(theme.fireball_glow), 0.5 * stance.telegraph),
-        );
-    }
-
+    // Top of whatever is drawn, which the health bar stays above.
+    let mut top = area.y;
     match sprite {
-        Some(texture) => draw_texture_ex(
-            texture,
-            area.x,
-            area.y,
-            lit(WHITE),
-            DrawTextureParams {
-                dest_size: Some(vec2(area.w, area.h)),
-                ..Default::default()
-            },
-        ),
+        Some(texture) => {
+            let r = sprite_rect(area, texture.width(), texture.height());
+            top = r.y;
+            draw_sprite(texture, r, faded(WHITE, alpha));
+            // The flash and the warning glow only add light over the sprite.
+            if boss.hit_flash > 0.0 || stance.telegraph > 0.0 {
+                gl_use_material(additive);
+                if boss.hit_flash > 0.0 {
+                    draw_sprite(texture, r, faded(WHITE, boss.hit_flash.min(1.0) * alpha));
+                }
+                telegraph_glow(r, stance.telegraph, rgba(theme.fireball_glow));
+                gl_use_default_material();
+            }
+        }
         None => {
+            // Warning halo while an attack is announced.
+            if stance.telegraph > 0.0 {
+                let grow = BOSS_TELEGRAPH_GROW * stance.telegraph;
+                draw_rounded_rect(
+                    area.x - grow,
+                    area.y - grow,
+                    area.w + grow * 2.0,
+                    area.h + grow * 2.0,
+                    grow + 8.0,
+                    faded(rgba(theme.fireball_glow), 0.5 * stance.telegraph),
+                );
+            }
             let palette = Palette {
                 hull: lit(shade(accent, 0.72)),
                 plate: lit(shade(accent, 0.3)),
@@ -406,7 +455,8 @@ pub(crate) fn draw_boss(view: &BossView) {
     }
 
     // Health bar with a mark at each quarter.
-    let bar = Rect::new(area.x, area.y - BOSS_BAR_GAP, area.w, BOSS_BAR_H);
+    let bar_y = (top - BOSS_BAR_GAP).max(BOSS_BAR_MIN_Y);
+    let bar = Rect::new(area.x, bar_y, area.w, BOSS_BAR_H);
     draw_rectangle(
         bar.x - 2.0,
         bar.y - 2.0,
@@ -450,6 +500,22 @@ mod tests {
         let solid = body_alpha(BOSS_SOLID_PRESENCE);
         assert!(body_alpha(1.0) > 0.99 && body_alpha(BOSS_SOLID_PRESENCE - 0.01) < solid * 0.7);
         assert!(body_alpha(0.0) > 0.0);
+    }
+
+    #[test]
+    fn a_sprite_is_wider_than_the_hitbox_and_centred_on_it() {
+        let hitbox = Rect::new(100.0, 165.0, 230.0, 48.0);
+        let r = sprite_rect(hitbox, 460.0, 140.0);
+        assert!((r.w - 230.0 * BOSS_SPRITE_SCALE).abs() < 1e-3);
+        assert!((r.w / r.h - 460.0 / 140.0).abs() < 1e-3);
+        assert_eq!(
+            r.point() + r.size() * 0.5,
+            hitbox.point() + hitbox.size() * 0.5
+        );
+        // The guns drawn in the sprites sit over the turrets of the engine.
+        for (gun, turret) in [(BOSS_GUN_LEFT, 0.25), (BOSS_GUN_RIGHT, 0.75)] {
+            assert!((r.x + r.w * gun - (hitbox.x + hitbox.w * turret)).abs() < 3.0);
+        }
     }
 
     #[test]

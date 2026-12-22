@@ -1096,6 +1096,7 @@ async fn main() {
             theme,
             effects.warp_grid(),
             effects.chromatic_pulse(),
+            backdrop_art.painted(),
         );
         draw_bricks(&world, theme, &ui_font, time);
         let (level_number, level_name) = level_label(
@@ -1113,6 +1114,7 @@ async fn main() {
                     .and_then(|number| world_looks().get(number))
                     .map_or(BossShape::Warden, |def| def.boss),
                 sprite: backdrop_art.boss_sprite(),
+                additive: &add_mat,
                 name: boss_display_name(level_name, i18n.t("hud.boss")),
                 theme,
                 font: &ui_font,
@@ -1133,6 +1135,8 @@ async fn main() {
             effects.draw_popups(&ui_font);
         }
         hud_state.advance(world.combo, raw_dt, reduce_motion);
+        // A boss board is named like its boss, without the tag of the level pack.
+        let level_name = boss_display_name(level_name, level_name);
         let hud = HudContext {
             victory_outcome: victory_outcome(
                 session.source,

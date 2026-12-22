@@ -289,7 +289,18 @@ pub const SHIELD_MAX_ALPHA: f32 = 0.85;
 pub const BOSS_NAME_SIZE: u16 = 24;
 pub const BOSS_NAME_SIZE_MIN: u16 = 16;
 /// Distance from the boss hitbox up to the top of its health bar, and the bar height.
-pub const BOSS_BAR_GAP: f32 = 20.0;
+pub const BOSS_BAR_GAP: f32 = 16.0;
+/// Highest the health bar may climb, so the name stays clear of the HUD bar.
+pub const BOSS_BAR_MIN_Y: f32 = 98.0;
+/// Width of a boss sprite relative to the hitbox.
+pub const BOSS_SPRITE_SCALE: f32 = 1.15;
+/// Positions of the guns (across) and of the core and muzzles (down) within a sprite.
+pub const BOSS_GUN_LEFT: f32 = 0.283;
+pub const BOSS_GUN_RIGHT: f32 = 0.717;
+pub const BOSS_SPRITE_CORE_Y: f32 = 0.47;
+pub const BOSS_SPRITE_GUN_Y: f32 = 0.86;
+pub const BOSS_GLOW_CORE_RADIUS: f32 = 30.0;
+pub const BOSS_GLOW_GUN_RADIUS: f32 = 16.0;
 pub const BOSS_BAR_H: f32 = 10.0;
 /// Gap between the name baseline and the health bar.
 pub const BOSS_NAME_GAP: f32 = 8.0;
@@ -314,6 +325,14 @@ pub const ARMOUR_NOTCH: f32 = 9.0;
 pub const ART_PARALLAX_ZOOM: f32 = 1.06;
 /// Only one star in this many is drawn over a painted background.
 pub const ART_STAR_STRIDE: usize = 3;
+/// Veil over the top of a painting: height as a share of the arena, peak opacity and steps.
+pub const ART_TOP_SHADE_RATIO: f32 = 0.34;
+pub const ART_TOP_SHADE_ALPHA: f32 = 0.28;
+pub const ART_TOP_SHADE_STEPS: usize = 24;
+/// Distance over which the arena veil fades out above and below the arena.
+pub const ART_VEIL_FEATHER: f32 = 220.0;
+pub const ART_GRID_ALPHA_SCALE: f32 = 0.3;
+pub const HAZARD_RIM_COLOR: Color = Color::new(0.0, 0.0, 0.0, 0.6);
 
 // ---- Font atlas pre-warm ----
 /// Every UI font size used by `txt` and `measure_text` (badge shrink sizes are added separately,
@@ -467,8 +486,9 @@ pub const TOUCH_BANNER_PAD_X: f32 = 12.0;
 pub const TOUCH_BANNER_BORDER: f32 = 2.0;
 /// Height of the landscape launch hint, as a share of the arena.
 pub const TOUCH_HINT_LANDSCAPE_RATIO: f32 = 0.7;
-/// Room taken by the launch hint above the rotate hint.
-pub const TOUCH_HINT_SLOT_H: f32 = 56.0;
+/// Narrowest single row that also holds the gauge, and the width of that gauge.
+pub const TOUCH_WIDE_STRIP_W: f32 = 600.0;
+pub const TOUCH_STRIP_GAUGE_W: f32 = 150.0;
 pub const TOUCH_ROTATE_H: f32 = 48.0;
 pub const TOUCH_CLOSE_ARM: f32 = 7.0;
 /// Time the rotate hint stays without being closed.

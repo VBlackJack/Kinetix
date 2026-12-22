@@ -162,6 +162,11 @@ impl BackdropArt {
         }
     }
 
+    /// True when a painting replaces the nebula behind the current scene.
+    pub(crate) fn painted(&self) -> bool {
+        self.background().is_some()
+    }
+
     /// Boss sprite of the current world, once it is ready.
     pub(crate) fn boss_sprite(&self) -> Option<&Texture2D> {
         match self.scene? {
@@ -196,6 +201,37 @@ pub(crate) fn cover_source(
         w,
         h,
     )
+}
+
+/// Extra veil over the bright top edge of the paintings, fading out downwards.
+fn draw_top_shade(width: f32, height: f32) {
+    let band = height / ART_TOP_SHADE_STEPS as f32;
+    for i in 0..ART_TOP_SHADE_STEPS {
+        let fade = 1.0 - i as f32 / ART_TOP_SHADE_STEPS as f32;
+        draw_rectangle(
+            0.0,
+            i as f32 * band,
+            width,
+            band,
+            Color::new(0.0, 0.0, 0.0, ART_TOP_SHADE_ALPHA * fade),
+        );
+    }
+}
+
+/// Softens an edge of the arena veil: from `from` it fades out over `reach` (negative: upwards).
+fn draw_veil_fade(width: f32, from: f32, reach: f32, alpha: f32) {
+    let band = reach / ART_TOP_SHADE_STEPS as f32;
+    for i in 0..ART_TOP_SHADE_STEPS {
+        let fade = 1.0 - (i as f32 + 0.5) / ART_TOP_SHADE_STEPS as f32;
+        let y = from + i as f32 * band;
+        draw_rectangle(
+            0.0,
+            y.min(y + band),
+            width,
+            band.abs(),
+            Color::new(0.0, 0.0, 0.0, alpha * fade),
+        );
+    }
 }
 
 pub(crate) struct Backdrop<'a> {
@@ -249,7 +285,21 @@ pub(crate) fn draw_backdrop(ctx: &Backdrop) {
                 ..Default::default()
             },
         );
-        draw_rectangle(0.0, 0.0, w, h, Color::new(0.0, 0.0, 0.0, dim));
+        if art.scene == Some(ArtScene::Title) {
+            // No playfield on the title: an even veil, with no visible edge.
+            draw_rectangle(
+                view.x,
+                view.y,
+                view.w,
+                view.h,
+                Color::new(0.0, 0.0, 0.0, dim),
+            );
+        } else {
+            draw_rectangle(0.0, 0.0, w, h, Color::new(0.0, 0.0, 0.0, dim));
+            draw_veil_fade(w, 0.0, -ART_VEIL_FEATHER, dim);
+            draw_veil_fade(w, h, ART_VEIL_FEATHER, dim);
+            draw_top_shade(w, h * ART_TOP_SHADE_RATIO);
+        }
         starfield.draw(world.paddle_x, w, view, time, acc, ART_STAR_STRIDE);
         return;
     }

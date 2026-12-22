@@ -68,8 +68,14 @@ fn banner(ctx: &HudContext, text: &str, cx: f32, y: f32, max_w: f32, s: &BannerS
     txt_centered(ctx.font, text, cx, baseline, size, col);
 }
 
-/// Stacks the banners due from `y` downwards.
-pub(super) fn draw_banners(ctx: &HudContext, cx: f32, mut y: f32, max_w: f32, s: &BannerStyle) {
+/// Stacks the banners due from `y` downwards and returns the y under the last one.
+pub(super) fn draw_banners(
+    ctx: &HudContext,
+    cx: f32,
+    mut y: f32,
+    max_w: f32,
+    s: &BannerStyle,
+) -> f32 {
     let world = ctx.world;
     if world.last_powerup_timer > 0.0 {
         if let Some(kind) = world.last_powerup {
@@ -85,7 +91,9 @@ pub(super) fn draw_banners(ctx: &HudContext, cx: f32, mut y: f32, max_w: f32, s:
     if sudden_death_banner_due(world) {
         let col = rgba(ctx.theme.text_accent);
         banner(ctx, ctx.i18n.t("status.sudden_death"), cx, y, max_w, s, col);
+        y += s.height * BANNER_STACK_STEP;
     }
+    y
 }
 
 pub(super) fn draw_arena_banners(ctx: &HudContext) {
