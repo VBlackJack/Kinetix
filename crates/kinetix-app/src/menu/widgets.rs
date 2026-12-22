@@ -14,19 +14,21 @@
  * limitations under the License.
  */
 
-//! Pure page layout: widgets, texts and hit-testing, all in arena coordinates.
+//! Pure page layout types: widgets, texts and hit-testing, all in canvas units.
 
 use std::ops::Range;
 
 use kinetix_core::i18n::I18nCatalog;
 
 use super::model::{MenuAction, MenuModel};
+use super::pages;
+use crate::records::Medals;
 
 // ---- Fonts -------------------------------------------------------------------------------
 
 /// Every font size the menu draws with except the Home title; the application preloads these
 /// glyph sizes for the full character set.
-pub const MENU_FONT_SIZES: &[u16] = &[21, 22, 24, 28, 30, 32, 48];
+pub const MENU_FONT_SIZES: &[u16] = &[21, 22, 24, 28, 30, 32, 40, 48];
 /// Size of the Home title: only the title characters are preloaded at this size, and it is the
 /// single source for both the menu layout and the glyph atlas prewarm.
 pub const SIZE_HOME_TITLE: u16 = 96;
@@ -44,52 +46,7 @@ pub const PANEL_Y: f32 = 110.0;
 pub const PANEL_W: f32 = 1300.0;
 pub const PANEL_H: f32 = 860.0;
 pub const PANEL_RADIUS: f32 = 26.0;
-pub const PANEL_BORDER: f32 = 4.0;
-pub const HEADER_INSET_X: f32 = 30.0;
-pub const HEADER_INSET_Y: f32 = 16.0;
-pub const HEADER_H: f32 = 90.0;
-pub const HEADER_RADIUS: f32 = 16.0;
-
-const PANEL_CENTER_X: f32 = PANEL_X + PANEL_W * 0.5;
-const PANEL_RIGHT_INSET: f32 = 60.0;
-
-// ---- Text rows -----------------------------------------------------------------------------
-
-const HOME_TITLE_Y: f32 = 250.0;
-const HOME_SUBTITLE_Y: f32 = 300.0;
-const PAGE_TITLE_Y: f32 = 190.0;
-const SUBTITLE_Y: f32 = 240.0;
-const COUNT_Y: f32 = 190.0;
-const EMPTY_TEXT_Y: f32 = 360.0;
-const CONTROLS_FIRST_Y: f32 = 290.0;
-const CONTROLS_STEP_Y: f32 = 56.0;
-const PAGE_INDICATOR_GAP: f32 = 40.0;
-const PAGE_INDICATOR_DY: f32 = 40.0;
-const HIGH_SCORE_Y: f32 = 900.0;
-/// Digits of the high score shown on the Home page.
-const HIGH_SCORE_DIGITS: usize = 7;
-
-// ---- Widget geometry -----------------------------------------------------------------------
-
-const BUTTON_W: f32 = 640.0;
-const BUTTON_H: f32 = 68.0;
-const BUTTON_GAP: f32 = 16.0;
-const HOME_BUTTONS_Y: f32 = 370.0;
-const PAUSE_BUTTONS_Y: f32 = 300.0;
-const ROW_W: f32 = 1000.0;
-const ROW_H: f32 = 50.0;
-const ROW_GAP: f32 = 8.0;
-const LIST_TOP_Y: f32 = 250.0;
-const SATISFACTION_LIST_TOP_Y: f32 = 290.0;
-const OPTION_ROW_H: f32 = 64.0;
-const OPTION_ROW_GAP: f32 = 14.0;
-const DELETE_W: f32 = 220.0;
-const DELETE_GAP: f32 = 12.0;
-const BACK_W: f32 = 320.0;
-const BACK_H: f32 = 60.0;
-const BACK_Y: f32 = PANEL_Y + PANEL_H - 110.0;
-const PAGE_BUTTON_W: f32 = 160.0;
-const PAGE_BUTTON_GAP: f32 = 24.0;
+pub const PANEL_BORDER: f32 = 2.0;
 
 // ---- Paging --------------------------------------------------------------------------------
 
@@ -112,6 +69,15 @@ pub const CONTROLS_KEYS: &[&str] = &[
     "controls.mute_hint",
     "controls.pause_hint",
     "controls.restart_hint",
+    "controls.motion_hint",
+];
+
+/// Locale keys of the touch how-to, shown instead of the keys on touch screens.
+pub const TOUCH_HELP_KEYS: &[&str] = &[
+    "menu.touch_help.move",
+    "menu.touch_help.launch",
+    "menu.touch_help.vortex",
+    "menu.touch_help.pause",
 ];
 
 /// The line of the reference that only builds with the level cheat show.
@@ -140,6 +106,9 @@ pub enum PageId {
     Pause,
     Satisfaction,
     Library,
+    Achievements,
+    /// A level received from someone else.
+    Shared,
 }
 
 /// Axis-aligned rectangle in arena coordinates.
@@ -212,12 +181,19 @@ pub enum Role {
     PagePrev,
     /// Pointer-only button that shows the next list page.
     PageNext,
+    /// Pointer-only minus / plus button of the option row at this widget index.
+    Step(usize),
 }
 
 impl Role {
     /// True for the pointer-only paging buttons, which keyboard focus skips.
     pub fn is_page_button(self) -> bool {
         matches!(self, Self::PagePrev | Self::PageNext)
+    }
+
+    /// True for every button keyboard focus skips.
+    pub fn is_pointer_only(self) -> bool {
+        self.is_page_button() || matches!(self, Self::Step(_))
     }
 }
 
@@ -238,6 +214,37 @@ pub enum Activation {
     Page(PageStep),
 }
 
+/// What a chapter card shows besides its name and progress.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChapterCard {
+    pub cleared: usize,
+    pub total: usize,
+    /// Medals won and available; `None` when unknown.
+    pub medals: Option<(u32, u32)>,
+    pub band: [u8; 4],
+}
+
+/// What a sector card shows besides its name.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SectorCard {
+    pub number: usize,
+    pub boss: bool,
+    pub medals: Medals,
+    pub best_time: Option<f64>,
+}
+
+/// How the inside of a widget is drawn.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum Content {
+    /// Label and optional value.
+    #[default]
+    Plain,
+    /// The big first button, with a second line.
+    Primary(String),
+    Chapter(ChapterCard),
+    Sector(SectorCard),
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Widget {
     pub rect: UiRect,
@@ -252,6 +259,9 @@ pub struct Widget {
     /// True when Left/Right also activate this widget (option rows).
     pub adjust: bool,
     pub activation: Activation,
+    /// Distinct actions of Left and Right, for rows that step a value down or up.
+    pub sides: Option<(MenuAction, MenuAction)>,
+    pub content: Content,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -265,6 +275,7 @@ pub enum Align {
 pub enum Tone {
     Primary,
     Accent,
+    Dim,
 }
 
 /// A static text drawn by the page.
@@ -276,6 +287,35 @@ pub struct TextItem {
     pub size: u16,
     pub align: Align,
     pub tone: Tone,
+    /// Widest the text may be before it shrinks or wraps.
+    pub max_w: f32,
+    /// Lines the text may wrap onto, centred on `y`.
+    pub lines: u8,
+}
+
+/// The three medals, drawn with distinct silhouettes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MedalKind {
+    Cleared,
+    Flawless,
+    Fast,
+}
+
+/// Shapes drawn under the widgets and texts.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Decor {
+    Card(UiRect),
+    Bar {
+        rect: UiRect,
+        frac: f32,
+    },
+    Pip {
+        cx: f32,
+        cy: f32,
+        size: f32,
+        kind: MedalKind,
+        earned: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -290,6 +330,11 @@ pub struct PageLayout {
     pub page_size: usize,
     pub list_page: usize,
     pub page_count: usize,
+    /// List items in one column of the current page.
+    pub column_len: usize,
+    /// Framed backing of the page, if it has one.
+    pub panel: Option<UiRect>,
+    pub decor: Vec<Decor>,
 }
 
 impl PageLayout {
@@ -315,7 +360,7 @@ impl PageLayout {
     pub fn focusable_count(&self) -> usize {
         self.widgets
             .iter()
-            .take_while(|w| !w.role.is_page_button())
+            .take_while(|w| !w.role.is_pointer_only())
             .count()
     }
 
@@ -363,81 +408,7 @@ pub fn fit_to_sizes(measure: impl Fn(u16) -> f32, preferred: u16, limit: f32) ->
     fallback
 }
 
-fn centered_x(width: f32) -> f32 {
-    PANEL_CENTER_X - width * 0.5
-}
-
-fn widget(rect: UiRect, label: Label, size: u16, role: Role, activation: Activation) -> Widget {
-    Widget {
-        rect,
-        label,
-        value: None,
-        size,
-        role,
-        enabled: true,
-        starts_play: false,
-        adjust: false,
-        activation,
-    }
-}
-
-fn back_widget() -> Widget {
-    widget(
-        UiRect::new(centered_x(BACK_W), BACK_Y, BACK_W, BACK_H),
-        Label::Key("menu.common.button.back"),
-        SIZE_BUTTON,
-        Role::Back,
-        Activation::Back,
-    )
-}
-
-fn page_title(label: Label) -> TextItem {
-    TextItem {
-        label,
-        x: PANEL_CENTER_X,
-        y: PAGE_TITLE_Y,
-        size: SIZE_PAGE_TITLE,
-        align: Align::Center,
-        tone: Tone::Accent,
-    }
-}
-
-fn row_rect(top: f32, ordinal: usize, width: f32) -> UiRect {
-    UiRect::new(
-        centered_x(width),
-        top + ordinal as f32 * (ROW_H + ROW_GAP),
-        width,
-        ROW_H,
-    )
-}
-
-fn page_indicator(list_page: usize, pages: usize) -> TextItem {
-    TextItem {
-        label: Label::Template {
-            key: "menu.sectors.label.page",
-            args: vec![
-                ("page", (list_page + 1).to_string()),
-                ("pages", pages.to_string()),
-            ],
-        },
-        x: centered_x(BACK_W) + BACK_W + PAGE_BUTTON_GAP + PAGE_BUTTON_W + PAGE_INDICATOR_GAP,
-        y: BACK_Y + PAGE_INDICATOR_DY,
-        size: SIZE_SMALL,
-        align: Align::Left,
-        tone: Tone::Primary,
-    }
-}
-
-fn button_column(top: f32, index: usize) -> UiRect {
-    UiRect::new(
-        centered_x(BUTTON_W),
-        top + index as f32 * (BUTTON_H + BUTTON_GAP),
-        BUTTON_W,
-        BUTTON_H,
-    )
-}
-
-/// Builds the layout of `page`. `list_page` is clamped to the valid range.
+/// Builds the layout of `page` on `model.canvas`. `list_page` is clamped to the valid range.
 pub fn page_layout(page: PageId, model: &MenuModel, list_page: usize) -> PageLayout {
     let mut layout = PageLayout {
         page,
@@ -448,428 +419,12 @@ pub fn page_layout(page: PageId, model: &MenuModel, list_page: usize) -> PageLay
         page_size: 0,
         list_page: 0,
         page_count: 1,
+        column_len: 0,
+        panel: None,
+        decor: Vec::new(),
     };
-    match page {
-        PageId::Home => build_home(&mut layout, model),
-        PageId::Pause => build_pause(&mut layout),
-        PageId::Chapters => build_chapters(&mut layout, model, list_page),
-        PageId::Sectors(world) => build_sectors(&mut layout, model, world, list_page),
-        PageId::Options => build_options(&mut layout, model),
-        PageId::Controls => build_controls(&mut layout),
-        PageId::Satisfaction => build_satisfaction(&mut layout, model, list_page),
-        PageId::Library => build_library(&mut layout, model, list_page),
-    }
+    pages::build(&mut layout, model, list_page);
     layout
-}
-
-fn set_paging(layout: &mut PageLayout, item_count: usize, page_size: usize, list_page: usize) {
-    layout.item_count = item_count;
-    layout.page_size = page_size;
-    layout.page_count = page_count(item_count, page_size);
-    layout.list_page = list_page.min(layout.page_count - 1);
-}
-
-fn build_home(layout: &mut PageLayout, model: &MenuModel) {
-    layout.texts.push(TextItem {
-        label: Label::Key("app.title"),
-        x: PANEL_CENTER_X,
-        y: HOME_TITLE_Y,
-        size: SIZE_HOME_TITLE,
-        align: Align::Center,
-        tone: Tone::Accent,
-    });
-    layout.texts.push(TextItem {
-        label: Label::Key("app.subtitle"),
-        x: PANEL_CENTER_X,
-        y: HOME_SUBTITLE_Y,
-        size: SIZE_SUBTITLE,
-        align: Align::Center,
-        tone: Tone::Primary,
-    });
-    layout.texts.push(TextItem {
-        label: Label::Template {
-            key: "menu.best_score",
-            args: vec![(
-                "score",
-                format!("{:0width$}", model.high_score, width = HIGH_SCORE_DIGITS),
-            )],
-        },
-        x: PANEL_CENTER_X,
-        y: HIGH_SCORE_Y,
-        size: SIZE_VALUE,
-        align: Align::Center,
-        tone: Tone::Primary,
-    });
-    let mut entries = vec![
-        (
-            "menu.home.button.campaign",
-            Activation::Navigate(PageId::Chapters),
-        ),
-        (
-            "menu.home.button.satisfaction",
-            Activation::Navigate(PageId::Satisfaction),
-        ),
-        (
-            "menu.home.button.options",
-            Activation::Navigate(PageId::Options),
-        ),
-    ];
-    if model.editor_available {
-        // Before the options, after the two play modes.
-        entries.insert(
-            2,
-            (
-                "menu.home.button.editor",
-                Activation::Navigate(PageId::Library),
-            ),
-        );
-    }
-    if model.quit_supported {
-        entries.push((
-            "menu.home.button.quit",
-            Activation::Emit(MenuAction::QuitApp),
-        ));
-    }
-    for (i, (key, activation)) in entries.into_iter().enumerate() {
-        layout.widgets.push(widget(
-            button_column(HOME_BUTTONS_Y, i),
-            Label::Key(key),
-            SIZE_BUTTON,
-            Role::Extra,
-            activation,
-        ));
-    }
-}
-
-fn build_pause(layout: &mut PageLayout) {
-    layout
-        .texts
-        .push(page_title(Label::Key("menu.pause.title")));
-    let entries = [
-        (
-            "menu.pause.button.resume",
-            Activation::Emit(MenuAction::Resume),
-            true,
-        ),
-        (
-            "menu.pause.button.restart",
-            Activation::Emit(MenuAction::Restart),
-            true,
-        ),
-        (
-            "menu.pause.button.options",
-            Activation::Navigate(PageId::Options),
-            false,
-        ),
-        (
-            "menu.pause.button.quit",
-            Activation::Emit(MenuAction::QuitToTitle),
-            false,
-        ),
-    ];
-    for (i, (key, activation, starts_play)) in entries.into_iter().enumerate() {
-        let mut w = widget(
-            button_column(PAUSE_BUTTONS_Y, i),
-            Label::Key(key),
-            SIZE_BUTTON,
-            Role::Extra,
-            activation,
-        );
-        w.starts_play = starts_play;
-        layout.widgets.push(w);
-    }
-}
-
-fn build_chapters(layout: &mut PageLayout, model: &MenuModel, list_page: usize) {
-    layout
-        .texts
-        .push(page_title(Label::Key("menu.chapters.title")));
-    set_paging(layout, model.worlds.len(), CHAPTERS_PER_PAGE, list_page);
-    for item in layout.item_range() {
-        let world = &model.worlds[item];
-        let mut w = widget(
-            row_rect(
-                LIST_TOP_Y,
-                item - layout.list_page * CHAPTERS_PER_PAGE,
-                ROW_W,
-            ),
-            Label::Text(world.name.clone()),
-            SIZE_BUTTON,
-            Role::Item(item),
-            Activation::Navigate(PageId::Sectors(item)),
-        );
-        w.enabled = world.unlocked;
-        w.value = Some(if world.unlocked {
-            Label::Template {
-                key: "menu.chapters.label.progress",
-                args: vec![
-                    ("done", world.cleared.to_string()),
-                    ("total", world.total.to_string()),
-                ],
-            }
-        } else {
-            Label::Key("menu.chapters.label.locked")
-        });
-        layout.widgets.push(w);
-    }
-    finish_list_page(layout);
-}
-
-fn build_sectors(layout: &mut PageLayout, model: &MenuModel, world: usize, list_page: usize) {
-    let sectors = model
-        .worlds
-        .get(world)
-        .map(|w| w.sectors.as_slice())
-        .unwrap_or(&[]);
-    let name = model
-        .worlds
-        .get(world)
-        .map(|w| w.name.clone())
-        .unwrap_or_default();
-    layout.texts.push(page_title(Label::Template {
-        key: "menu.sectors.title",
-        args: vec![("world", name)],
-    }));
-    set_paging(layout, sectors.len(), SECTORS_PER_PAGE, list_page);
-    for item in layout.item_range() {
-        let sector = &sectors[item];
-        let mut w = widget(
-            row_rect(
-                LIST_TOP_Y,
-                item - layout.list_page * SECTORS_PER_PAGE,
-                ROW_W,
-            ),
-            Label::Text(sector.label.clone()),
-            SIZE_VALUE,
-            Role::Item(item),
-            Activation::Emit(MenuAction::StartSector(sector.index)),
-        );
-        w.enabled = sector.unlocked;
-        w.starts_play = sector.unlocked;
-        if !sector.unlocked {
-            w.value = Some(Label::Key("menu.sectors.label.locked"));
-        }
-        layout.widgets.push(w);
-    }
-    finish_list_page(layout);
-}
-
-fn build_options(layout: &mut PageLayout, model: &MenuModel) {
-    layout
-        .texts
-        .push(page_title(Label::Key("menu.options.title")));
-    let on_off = |on: bool| {
-        Label::Key(if on {
-            "menu.options.value.on"
-        } else {
-            "menu.options.value.off"
-        })
-    };
-    let rows: [(&'static str, Option<Label>, Activation); 5] = [
-        (
-            "menu.options.label.language",
-            Some(Label::Text(model.language.code().to_owned())),
-            Activation::Emit(MenuAction::SetLanguage(model.language.next())),
-        ),
-        (
-            "menu.options.label.renderer",
-            Some(Label::Text(model.renderer_name.clone())),
-            Activation::Emit(MenuAction::CycleRenderer),
-        ),
-        (
-            "menu.options.label.sfx",
-            Some(on_off(model.sfx_on)),
-            Activation::Emit(MenuAction::ToggleSfx),
-        ),
-        (
-            "menu.options.label.music",
-            Some(on_off(model.music_on)),
-            Activation::Emit(MenuAction::ToggleMusic),
-        ),
-        (
-            "menu.options.button.controls",
-            None,
-            Activation::Navigate(PageId::Controls),
-        ),
-    ];
-    let last = rows.len() - 1;
-    for (i, (key, value, activation)) in rows.into_iter().enumerate() {
-        let mut w = widget(
-            UiRect::new(
-                centered_x(ROW_W),
-                LIST_TOP_Y + i as f32 * (OPTION_ROW_H + OPTION_ROW_GAP),
-                ROW_W,
-                OPTION_ROW_H,
-            ),
-            Label::Key(key),
-            SIZE_BUTTON,
-            Role::Extra,
-            activation,
-        );
-        w.value = value;
-        w.adjust = i != last;
-        layout.widgets.push(w);
-    }
-    layout.widgets.push(back_widget());
-}
-
-fn build_controls(layout: &mut PageLayout) {
-    layout
-        .texts
-        .push(page_title(Label::Key("menu.controls.title")));
-    for (i, key) in listed_controls(LEVEL_CHEAT_ENABLED).enumerate() {
-        layout.texts.push(TextItem {
-            label: Label::Key(key),
-            x: PANEL_CENTER_X,
-            y: CONTROLS_FIRST_Y + i as f32 * CONTROLS_STEP_Y,
-            size: SIZE_CONTROLS,
-            align: Align::Center,
-            tone: Tone::Primary,
-        });
-    }
-    layout.widgets.push(back_widget());
-}
-
-fn build_satisfaction(layout: &mut PageLayout, model: &MenuModel, list_page: usize) {
-    layout
-        .texts
-        .push(page_title(Label::Key("menu.satisfaction.title")));
-    layout.texts.push(TextItem {
-        label: Label::Key("menu.satisfaction.label.subtitle"),
-        x: PANEL_CENTER_X,
-        y: SUBTITLE_Y,
-        size: SIZE_SMALL,
-        align: Align::Center,
-        tone: Tone::Primary,
-    });
-    set_paging(
-        layout,
-        model.satisfaction_levels.len(),
-        SATISFACTION_PER_PAGE,
-        list_page,
-    );
-    for item in layout.item_range() {
-        let mut w = widget(
-            row_rect(
-                SATISFACTION_LIST_TOP_Y,
-                item - layout.list_page * SATISFACTION_PER_PAGE,
-                ROW_W,
-            ),
-            Label::Text(model.satisfaction_levels[item].clone()),
-            SIZE_BUTTON,
-            Role::Item(item),
-            Activation::Emit(MenuAction::StartSatisfaction(item)),
-        );
-        w.starts_play = true;
-        layout.widgets.push(w);
-    }
-    finish_list_page(layout);
-}
-
-fn build_library(layout: &mut PageLayout, model: &MenuModel, list_page: usize) {
-    layout
-        .texts
-        .push(page_title(Label::Key("menu.library.title")));
-    layout.texts.push(TextItem {
-        label: Label::Template {
-            key: "menu.library.label.count",
-            args: vec![
-                ("count", model.library.len().to_string()),
-                ("max", model.library_max.to_string()),
-            ],
-        },
-        x: PANEL_X + PANEL_W - PANEL_RIGHT_INSET,
-        y: COUNT_Y,
-        size: SIZE_VALUE,
-        align: Align::Right,
-        tone: Tone::Primary,
-    });
-    if model.editor_available {
-        layout.widgets.push(widget(
-            row_rect(LIST_TOP_Y, 0, ROW_W),
-            Label::Key("menu.library.button.new"),
-            SIZE_BUTTON,
-            Role::Extra,
-            Activation::Emit(MenuAction::OpenEditor),
-        ));
-    }
-    set_paging(layout, model.library.len(), LIBRARY_PER_PAGE, list_page);
-    if model.library.is_empty() {
-        layout.texts.push(TextItem {
-            label: Label::Key("menu.library.label.empty"),
-            x: PANEL_CENTER_X,
-            y: EMPTY_TEXT_Y,
-            size: SIZE_VALUE,
-            align: Align::Center,
-            tone: Tone::Primary,
-        });
-    }
-    for item in layout.item_range() {
-        let entry = &model.library[item];
-        let ordinal = item - layout.list_page * LIBRARY_PER_PAGE + 1;
-        let row = row_rect(LIST_TOP_Y, ordinal, ROW_W);
-        let play_rect = UiRect::new(row.x, row.y, row.w - DELETE_W - DELETE_GAP, row.h);
-        let delete_rect = UiRect::new(row.x + row.w - DELETE_W, row.y, DELETE_W, row.h);
-        let mut play = widget(
-            play_rect,
-            Label::Text(entry.name.clone()),
-            SIZE_VALUE,
-            Role::Item(item),
-            Activation::Emit(MenuAction::PlayLibrary(entry.id)),
-        );
-        play.value = Some(Label::Key("menu.library.button.play"));
-        play.starts_play = true;
-        layout.widgets.push(play);
-        layout.widgets.push(widget(
-            delete_rect,
-            Label::Key("menu.library.button.delete"),
-            SIZE_VALUE,
-            Role::Delete(item),
-            Activation::Emit(MenuAction::DeleteLibrary(entry.id)),
-        ));
-    }
-    finish_list_page(layout);
-}
-
-fn page_button(step: PageStep, enabled: bool) -> Widget {
-    let (x, key, role) = match step {
-        PageStep::Prev => (
-            centered_x(BACK_W) - PAGE_BUTTON_GAP - PAGE_BUTTON_W,
-            "menu.common.button.prev_page",
-            Role::PagePrev,
-        ),
-        PageStep::Next => (
-            centered_x(BACK_W) + BACK_W + PAGE_BUTTON_GAP,
-            "menu.common.button.next_page",
-            Role::PageNext,
-        ),
-    };
-    let mut w = widget(
-        UiRect::new(x, BACK_Y, PAGE_BUTTON_W, BACK_H),
-        Label::Key(key),
-        SIZE_BUTTON,
-        role,
-        Activation::Page(step),
-    );
-    w.enabled = enabled;
-    w
-}
-
-/// Adds the Back button and, on a multi-page list, the paging buttons (last, pointer-only) and
-/// the page indicator.
-fn finish_list_page(layout: &mut PageLayout) {
-    layout.widgets.push(back_widget());
-    if layout.page_count > 1 {
-        layout
-            .widgets
-            .push(page_button(PageStep::Prev, layout.list_page > 0));
-        layout.widgets.push(page_button(
-            PageStep::Next,
-            layout.list_page + 1 < layout.page_count,
-        ));
-        let indicator = page_indicator(layout.list_page, layout.page_count);
-        layout.texts.push(indicator);
-    }
 }
 
 #[cfg(test)]

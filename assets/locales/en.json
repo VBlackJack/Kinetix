@@ -12,7 +12,19 @@
         "satisfaction": "SATISFACTION MODE",
         "editor": "EDITOR",
         "options": "OPTIONS",
-        "quit": "QUIT"
+        "quit": "QUIT",
+        "library": "MY LEVELS",
+        "daily": "DAILY BOARD",
+        "play": "PLAY",
+        "continue": "CONTINUE"
+      },
+      "daily": {
+        "done": "DONE TODAY - STREAK {count}",
+        "streak": "STREAK {count}"
+      },
+      "continue_line": "Sector {number} - {name}",
+      "progress": {
+        "next_trail": "NEXT TRAIL: {name} ({have}/{need})"
       }
     },
     "common": {
@@ -42,14 +54,19 @@
         "language": "LANGUAGE",
         "renderer": "RENDERER",
         "sfx": "SOUND EFFECTS",
-        "music": "MUSIC"
+        "music": "MUSIC",
+        "reduce_motion": "REDUCED MOTION",
+        "trail": "BALL TRAIL"
       },
       "value": {
         "on": "ON",
-        "off": "OFF"
+        "off": "OFF",
+        "auto": "AUTO"
       },
       "button": {
-        "controls": "CONTROLS"
+        "controls": "CONTROLS",
+        "minus": "-",
+        "plus": "+"
       }
     },
     "controls": {
@@ -88,6 +105,20 @@
         "full": "LIBRARY FULL",
         "deleted": "LEVEL DELETED"
       }
+    },
+    "shared": {
+      "title": "SOMEONE SHARED A LEVEL WITH YOU",
+      "button": {
+        "play": "PLAY",
+        "save": "SAVE TO MY LEVELS",
+        "dismiss": "NOT NOW"
+      }
+    },
+    "touch_help": {
+      "move": "Slide your finger on the control strip to move the paddle",
+      "launch": "Tap LAUNCH to release the ball and to fire lasers",
+      "vortex": "Hold VORTEX to bend the path of the balls",
+      "pause": "Tap PAUSE to stop the game at any time"
     }
   },
   "campaigns": {
@@ -120,7 +151,8 @@
     "editor_hint": "[F4] Editor",
     "mute_hint": "[M] SFX  [B] Music",
     "pause_hint": "[P / ESC] Pause",
-    "restart_hint": "[R] Restart"
+    "restart_hint": "[R] Restart",
+    "motion_hint": "[F6] Reduced motion"
   },
   "dev": {
     "badge": "DEV",
