@@ -1,17 +1,19 @@
 # KINETIX
 
-> [Lire en francais](README.fr.md)
+> [Lire en français](README.fr.md)
+
+![A comet breaking an arc of crystal bricks in front of a cyan and magenta portal](web/og.jpg)
 
 **Play in the browser:** https://vblackjack.github.io/Kinetix/
 
-**KINETIX** is a modern, high-velocity brick breaker written in Rust, with deterministic physics, an 800-sector campaign across 8 worlds, hot-swappable visual renderers, and multi-platform targets (WebAssembly, Windows, Linux, Android).
+**KINETIX** is a modern, high-velocity brick breaker written in Rust: an 800-sector campaign across 8 worlds, each with its own look and bosses, medals to collect, a daily board, and a level editor whose boards can be shared with a link. It runs in the browser (computer and phone) and on Windows. The Linux build is compiled and tested in CI, but nobody has played it yet.
 
 ## Architecture
 
-- [`crates/kinetix-core`](crates/kinetix-core): Pure Rust deterministic physics engine, sub-stepped collision detection, power-up synergies, JSON configuration, and i18n catalog (`en` / `fr`).
-- [`crates/kinetix-app`](crates/kinetix-app): Cross-platform hardware-accelerated renderer (`Macroquad` WebGL / Desktop / Android), real-time switchable visual themes, particle & shockwave systems.
-- [`crates/kinetix-levelforge`](crates/kinetix-levelforge): Headless campaign generator, structural validator, and deterministic bot simulator (`good` and `casual` presets).
-- [`assets/`](assets): Externalized configuration (`game_config.json`, `themes.json`, `levels.json`, `satisfaction.json`, `satisfaction_fine.json`) and localization catalogs (`locales/en.json`, `locales/fr.json`).
+- [`crates/kinetix-core`](crates/kinetix-core): Pure Rust physics engine (same seed and same time steps, same run), sub-stepped collision detection, power-up synergies, JSON configuration, and i18n catalog (`en` / `fr`).
+- [`crates/kinetix-app`](crates/kinetix-app): Hardware-accelerated game client (`macroquad`, WebGL and desktop): menus, visual themes, painted backdrops, particles, touch controls, records and daily board.
+- [`crates/kinetix-levelforge`](crates/kinetix-levelforge): Headless campaign generator, structural validator, and seeded bot simulator (`good` and `casual` presets).
+- [`assets/`](assets): Externalized configuration (`game_config.json`, `themes.json`, `worlds.json`, `trails.json`, `levels.json`, `satisfaction.json`, `satisfaction_fine.json`), artwork (`art/`) and localization catalogs (`locales/en.json`, `locales/fr.json`).
 
 ## Campaign Worlds (800 Sectors)
 
@@ -26,11 +28,13 @@ The campaign spans 800 sectors across 8 worlds of 100 sectors each, with mid-wor
 7. **World 7: Void Horizon** (Sectors 601-700) - multi-mechanic synthesis across asymmetric void arenas.
 8. **World 8: Singularity Throne** (Sectors 701-800) - endgame gauntlet culminating in `APEX ARCHON [FINAL BOSS]` at Sector 800.
 
-Generated sectors are composed, not scattered. Each one is a hand-authored motif (48 icons, glyphs, mandalas, checkerboards, diagonals, arrows, staircases and spirals) carrying one whole mechanic feature: steel flanks, explosive cages, domino fuses, ghost bands, conveyor lanes, portal pairs, bumpers or regenerating shields. About 40% of the regular sectors are mirror-symmetric by construction, the others are structured asymmetric offsets, and the last sector of each block that does not end on a boss is a showcase set piece. Mechanics debut in order (ghost bricks in world 2, moving bricks in 3, portals in 4, bumpers in 5, regenerating bricks in 6). `levelforge simulate` checks that the good-bot clear rate falls from about 48% in world 1 to about 37% in world 8.
+Generated sectors are composed, not scattered. Each one is a hand-authored motif (48 icons, glyphs, mandalas, checkerboards, diagonals, arrows, staircases and spirals) carrying one whole mechanic feature: steel flanks, explosive cages, domino fuses, ghost bands, conveyor lanes, portal pairs, bumpers or regenerating shields. About 40% of the regular sectors are mirror-symmetric by construction, the others are structured asymmetric offsets, and the last sector of each block that does not end on a boss is a showcase set piece. Mechanics debut in order (ghost bricks in world 2, moving bricks in 3, portals in 4, bumpers in 5, regenerating bricks in 6). `levelforge simulate` plays every sector 8 times with a skilled bot on fixed seeds, and refuses a pack where a sector is cleared fewer than twice. On other seeds, measured in December 2026, that bot clears about 34% of the attempts in world 1 and 25% in world 8.
 
-## Visual Renderers (Hot-Swappable via `F1`)
+The 19 bosses (sectors 5, 10 and 15, then every 50 sectors) fight in the style of their world: each world has its own movement and attacks, such as aimed shots, volleys or phases during which the boss cannot be hit.
 
-The game ships 8 renderers, cycled with `F1`:
+## Visual Renderers
+
+The game ships 8 renderers. By default (`Auto`) each world uses its own, with its own painted backdrop. `F1` or the options page forces one of them everywhere:
 
 1. **Cyber-Neon**: Synthwave glow.
 2. **Industrial Forge**: Heavy metal.

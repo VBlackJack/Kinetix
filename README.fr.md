@@ -2,16 +2,18 @@
 
 > [Read in English](README.md)
 
+![Une comète qui brise un arc de briques de cristal devant un portail cyan et magenta](web/og.jpg)
+
 **Jouer dans le navigateur :** https://vblackjack.github.io/Kinetix/
 
-**KINETIX** est un casse-briques moderne haute vélocité écrit en Rust, avec une physique déterministe, une campagne de 800 secteurs répartis sur 8 mondes, des moteurs de rendu commutables à chaud et une architecture multi-plateforme (WebAssembly, Windows, Linux, Android).
+**KINETIX** est un casse-briques moderne haute vélocité écrit en Rust : une campagne de 800 secteurs répartis sur 8 mondes, chacun avec son style et ses boss, des médailles à gagner, un défi du jour, et un éditeur dont les niveaux se partagent par un lien. Il se joue dans le navigateur (ordinateur et téléphone) et sous Windows. La version Linux est compilée et testée en CI, mais personne n'y a encore joué.
 
 ## Architecture
 
-- [`crates/kinetix-core`](crates/kinetix-core) : Moteur physique déterministe en Rust pur, détection de collision par sous-étapes, synergies de bonus, configuration JSON et catalogue i18n (`en` / `fr`).
-- [`crates/kinetix-app`](crates/kinetix-app) : Client graphique multi-plateforme accéléré matériellement (`Macroquad` WebGL / Desktop / Android), thèmes visuels commutables en temps réel, systèmes de particules et d'ondes de choc.
-- [`crates/kinetix-levelforge`](crates/kinetix-levelforge) : Générateur de campagne sans interface, validateur structurel et simulateur de bot déterministe (profils `good` et `casual`).
-- [`assets/`](assets) : Configuration externalisée (`game_config.json`, `themes.json`, `levels.json`, `satisfaction.json`, `satisfaction_fine.json`) et catalogues de traduction (`locales/en.json`, `locales/fr.json`).
+- [`crates/kinetix-core`](crates/kinetix-core) : Moteur physique en Rust pur (même graine et mêmes pas de temps, même partie), détection de collision par sous-étapes, synergies de bonus, configuration JSON et catalogue i18n (`en` / `fr`).
+- [`crates/kinetix-app`](crates/kinetix-app) : Client de jeu accéléré matériellement (`macroquad`, WebGL et bureau) : menus, thèmes visuels, décors peints, particules, commandes tactiles, records et défi du jour.
+- [`crates/kinetix-levelforge`](crates/kinetix-levelforge) : Générateur de campagne sans interface, validateur structurel et simulateur de bot à graine fixe (profils `good` et `casual`).
+- [`assets/`](assets) : Configuration externalisée (`game_config.json`, `themes.json`, `worlds.json`, `trails.json`, `levels.json`, `satisfaction.json`, `satisfaction_fine.json`), illustrations (`art/`) et catalogues de traduction (`locales/en.json`, `locales/fr.json`).
 
 ## Mondes de la campagne (800 secteurs)
 
@@ -26,11 +28,13 @@ La campagne couvre 800 secteurs répartis sur 8 mondes de 100 secteurs chacun, a
 7. **Monde 7 : Horizon du Vide** (Secteurs 601-700) - synthèse multi-mécaniques dans des arènes asymétriques.
 8. **Monde 8 : Trône de Singularité** (Secteurs 701-800) - épreuve finale culminant face à `APEX ARCHON [FINAL BOSS]` au secteur 800.
 
-Les secteurs générés sont composés, pas éparpillés. Chacun est un motif dessiné à la main (48 icônes, glyphes, mandalas, damiers, diagonales, flèches, escaliers et spirales) portant une mécanique entière : flancs d'acier, cages explosives, mèches en dominos, bandes fantômes, voies de tapis roulant, paires de portails, propulseurs ou boucliers régénérants. Environ 40 % des secteurs ordinaires sont symétriques par construction, les autres sont des décalages asymétriques structurés, et le dernier secteur de chaque bloc qui ne se termine pas sur un boss est une pièce maîtresse. Les mécaniques débutent dans l'ordre (briques fantômes au monde 2, briques mobiles au 3, portails au 4, propulseurs au 5, briques régénérantes au 6). `levelforge simulate` vérifie que le taux de réussite du bot expert baisse d'environ 48 % au monde 1 à environ 37 % au monde 8.
+Les secteurs générés sont composés, pas éparpillés. Chacun est un motif dessiné à la main (48 icônes, glyphes, mandalas, damiers, diagonales, flèches, escaliers et spirales) portant une mécanique entière : flancs d'acier, cages explosives, mèches en dominos, bandes fantômes, voies de tapis roulant, paires de portails, propulseurs ou boucliers régénérants. Environ 40 % des secteurs ordinaires sont symétriques par construction, les autres sont des décalages asymétriques structurés, et le dernier secteur de chaque bloc qui ne se termine pas sur un boss est une pièce maîtresse. Les mécaniques débutent dans l'ordre (briques fantômes au monde 2, briques mobiles au 3, portails au 4, propulseurs au 5, briques régénérantes au 6). `levelforge simulate` joue 8 fois chaque secteur avec un bot expert sur des graines fixes, et refuse une campagne où un secteur est réussi moins de deux fois. Sur d'autres graines, mesurées en décembre 2026, ce bot réussit environ 34 % des essais au monde 1 et 25 % au monde 8.
 
-## Moteurs de rendu visuel (commutables à chaud via `F1`)
+Les 19 boss (secteurs 5, 10 et 15, puis tous les 50 secteurs) se battent dans le style de leur monde : chaque monde a ses déplacements et ses attaques, comme des tirs visés, des salves ou des phases pendant lesquelles le boss est intouchable.
 
-Le jeu embarque 8 moteurs de rendu, parcourus avec `F1` :
+## Moteurs de rendu visuel
+
+Le jeu embarque 8 moteurs de rendu. Par défaut (`Auto`), chaque monde utilise le sien, avec son décor peint. `F1` ou la page des options en impose un partout :
 
 1. **Cyber-Neon** : Lueur synthwave.
 2. **Forge Industrielle** : Métal lourd.
