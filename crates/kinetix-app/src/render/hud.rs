@@ -29,6 +29,8 @@ use crate::dev::DevState;
 use crate::session::VictoryOutcome;
 use crate::tuning::*;
 use crate::vfx::{draw_rounded_rect, fit_font_size};
+use kinetix_app::daily::DailyState;
+use kinetix_app::play_source::PlaySource;
 use kinetix_core::config::ThemeDef;
 use kinetix_core::i18n::{I18nCatalog, Language};
 use kinetix_core::physics::{GameWorld, SessionStatus};
@@ -118,13 +120,57 @@ impl HudState {
     }
 }
 
+/// What the HUD says above the name of the board.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Heading {
+    /// The number of a campaign sector.
+    Sector(usize),
+    /// The locale key of the mode the board belongs to.
+    Mode(&'static str),
+    /// The name says it all.
+    None,
+}
+
+/// Only the campaign numbers its boards as sectors.
+pub(crate) fn hud_heading(source: PlaySource, number: usize) -> Heading {
+    match source {
+        PlaySource::Campaign => Heading::Sector(number),
+        PlaySource::Daily { .. } => Heading::Mode("daily.title"),
+        PlaySource::Satisfaction => Heading::Mode("menu.home.button.satisfaction"),
+        PlaySource::Library(_) => Heading::Mode("menu.home.button.library"),
+        PlaySource::Shared | PlaySource::EditorTest => Heading::None,
+    }
+}
+
+/// The record shown beside the score: the best of today's daily on the daily board, the
+/// campaign high score elsewhere.
+pub(crate) fn hud_best(source: PlaySource, high_score: u64, daily: &DailyState) -> u64 {
+    match source {
+        PlaySource::Daily { day } => daily.results(day).map_or(0, |r| r.best_score()),
+        _ => high_score,
+    }
+}
+
+impl Heading {
+    /// The line of the heading, if it has one.
+    pub(crate) fn text(self, i18n: &I18nCatalog) -> Option<String> {
+        match self {
+            Self::Sector(number) => Some(format!("{} {number}", i18n.t("hud.level"))),
+            Self::Mode(key) => Some(i18n.t(key).to_owned()),
+            Self::None => None,
+        }
+    }
+}
+
 pub(crate) struct HudContext<'a> {
     /// Where a victory on this board leads.
     pub(crate) victory_outcome: VictoryOutcome,
     pub(crate) input: InputKind,
     pub(crate) world: &'a GameWorld,
     /// One-based number and name of the board being played.
-    pub(crate) level_number: usize,
+    pub(crate) heading: Heading,
+    /// Record shown beside the score.
+    pub(crate) best: u64,
     pub(crate) level_name: &'a str,
     pub(crate) theme: &'a ThemeDef,
     /// The renderer follows the world: the hints say so instead of naming the one drawn.
@@ -275,6 +321,32 @@ pub(crate) fn draw_dev_panel(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_campaign_boards_are_numbered_and_the_daily_shows_its_own_record() {
+        let daily = PlaySource::Daily { day: 7 };
+        assert_eq!(hud_heading(PlaySource::Campaign, 38), Heading::Sector(38));
+        assert_eq!(hud_heading(daily, 38), Heading::Mode("daily.title"));
+        for source in [
+            PlaySource::Satisfaction,
+            PlaySource::Library(1),
+            PlaySource::Shared,
+            PlaySource::EditorTest,
+        ] {
+            assert!(!matches!(hud_heading(source, 3), Heading::Sector(_)));
+        }
+        let mut state = DailyState::default();
+        assert_eq!(hud_best(daily, 48200, &state), 0);
+        assert_eq!(hud_best(PlaySource::Campaign, 48200, &state), 48200);
+        let run = kinetix_app::records::RunResult {
+            time_sec: 30.0,
+            lives_lost: 0,
+            fast_target_sec: 60.0,
+            score: 700,
+        };
+        state.register(7, &run);
+        assert_eq!(hud_best(daily, 48200, &state), 700);
+    }
     use crate::tests::{catalogs, text_width};
     use crate::{RAW_EN, RAW_FONT, RAW_FR, RAW_GAME_CONFIG, RAW_LEVELS, RAW_THEMES};
     use kinetix_app::play_source::PlaySource;

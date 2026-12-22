@@ -67,7 +67,8 @@ use render::arena::{
 use render::backdrop::{draw_backdrop, ArtScene, Backdrop, BackdropArt};
 use render::boss::{boss_display_name, draw_boss, BossView};
 use render::hud::{
-    draw_dev_panel, draw_hud, draw_touch_hud, HudContext, HudState, InputKind, TouchScreen,
+    draw_dev_panel, draw_hud, draw_touch_hud, hud_best, hud_heading, HudContext, HudState,
+    InputKind, TouchScreen,
 };
 use render::touch::{draw_touch_overlay, TouchOverlayContext};
 use render::trail::TrailLook;
@@ -1572,7 +1573,8 @@ async fn main() {
                 InputKind::Mouse
             },
             world: &world,
-            level_number,
+            heading: hud_heading(session.source, level_number),
+            best: hud_best(session.source, world.high_score, &profile.daily),
             level_name,
             theme,
             renderer_auto: profile.auto_renderer,

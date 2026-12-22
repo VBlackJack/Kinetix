@@ -20,7 +20,7 @@
 use super::banners::{draw_banners, SCREEN_BANNER};
 use super::bar::{draw_gauge, draw_lives};
 use super::end_screen::{draw_end_screen, SCREEN_CARD};
-use super::{ball_waiting, perf_badge, HudContext, HudState};
+use super::{ball_waiting, perf_badge, Heading, HudContext, HudState};
 use crate::render::{fit_ui_size, rgba, text_width, txt_centered, txt_flat, txt_scaled, wrap_text};
 use crate::tuning::*;
 use crate::vfx::draw_rounded_rect;
@@ -152,7 +152,7 @@ fn main_row(ctx: &HudContext, r: Rect, baseline: f32) {
         }
     }
     let left = x + text_width(ctx.font, &score, TOUCH_VALUE_SIZE);
-    let sector = format!("{} {}", ctx.i18n.t("hud.level"), ctx.level_number);
+    let sector = ctx.heading.text(ctx.i18n).unwrap_or_default();
     let room = lives_x - left - 2.0 * TOUCH_HUD_INNER;
     if text_width(ctx.font, &sector, TOUCH_TEXT_MIN_SIZE) <= room {
         txt_centered(
@@ -176,7 +176,7 @@ fn top_bar(ctx: &HudContext, r: Rect) {
     // Second row: best score, combo, vortex gauge.
     let baseline = r.y + r.h * 0.82;
     let x = r.x + TOUCH_HUD_INNER;
-    let best = format!("{} {}", ctx.i18n.t("hud.high_score"), ctx.world.high_score);
+    let best = format!("{} {}", ctx.i18n.t("hud.high_score"), ctx.best);
     txt_flat(
         ctx.font,
         &best,
@@ -242,15 +242,25 @@ fn side_columns(ctx: &HudContext, left: Rect, right: Rect) {
         left,
         y,
         ctx.i18n.t("hud.high_score"),
-        &world.high_score.to_string(),
+        &ctx.best.to_string(),
     );
-    y = block(
-        ctx,
-        left,
-        y,
-        ctx.i18n.t("hud.level"),
-        &ctx.level_number.to_string(),
-    );
+    match ctx.heading {
+        Heading::Sector(number) => {
+            y = block(ctx, left, y, ctx.i18n.t("hud.level"), &number.to_string());
+        }
+        Heading::Mode(key) => {
+            let room = left.w - 2.0 * TOUCH_HUD_PAD;
+            for line in wrap_text(ctx.i18n.t(key), room, |s| {
+                text_width(ctx.font, s, TOUCH_TEXT_MIN_SIZE)
+            }) {
+                let cx = left.x + left.w * 0.5;
+                let base = y + TOUCH_LABEL_DY;
+                txt_centered(ctx.font, &line, cx, base, TOUCH_TEXT_MIN_SIZE, muted(ctx));
+                y += TOUCH_LABEL_DY;
+            }
+        }
+        Heading::None => {}
+    }
     // The sector name under its number, wrapped to what is left of the column.
     let room = left.w - 2.0 * TOUCH_HUD_PAD;
     let lines = wrap_text(ctx.level_name, room, |s| {

@@ -88,7 +88,7 @@ pub(super) fn draw_bar(ctx: &HudContext) {
     txt(font, best_label, label_x, HUD_ROW2_Y, HUD_LABEL_SIZE, muted);
     txt(
         font,
-        &format!("{:07}", world.high_score),
+        &format!("{:07}", ctx.best),
         value_x,
         HUD_ROW2_Y,
         HUD_LABEL_SIZE,
@@ -118,14 +118,9 @@ pub(super) fn draw_bar(ctx: &HudContext) {
 
     // Sector number and name in the centre.
     let centre = HUD_BAR_X + HUD_BAR_W * 0.5;
-    txt_centered(
-        font,
-        &format!("{} {}", ctx.i18n.t("hud.level"), ctx.level_number),
-        centre,
-        HUD_ROW1_Y,
-        HUD_LABEL_SIZE,
-        acc,
-    );
+    if let Some(heading) = ctx.heading.text(ctx.i18n) {
+        txt_centered(font, &heading, centre, HUD_ROW1_Y, HUD_LABEL_SIZE, acc);
+    }
     let size = fit_ui_size(
         font,
         ctx.level_name,
