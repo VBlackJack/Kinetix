@@ -139,7 +139,6 @@
     "level": "SECTEUR",
     "combo": "COMBO",
     "vortex": "VORTEX",
-    "boss": "NOYAU OMEGA",
     "theme": "RENDU",
     "lang": "LANGUE",
     "fps": "IPS"
@@ -212,7 +211,21 @@
     "game_over_sub_touch": "Touchez l'écran pour relancer",
     "restart_confirm": "APPUYEZ ENCORE SUR R POUR RECOMMENCER",
     "sudden_death": "FOUDRE SURVOLTÉE ACTIVE",
-    "portal_warp": "TÉLÉPORTATION !"
+    "portal_warp": "TÉLÉPORTATION !",
+    "victory_sub_keys": "Appuyez sur ESPACE pour le secteur suivant",
+    "victory_sub_list_keys": "Appuyez sur ESPACE pour revenir à la liste",
+    "victory_sub_editor_keys": "Appuyez sur ESPACE pour revenir à l'éditeur",
+    "game_over_sub_keys": "ESPACE ou R pour relancer le secteur (TAB pour le menu)",
+    "result": {
+      "time": "TEMPS",
+      "best_time": "RECORD",
+      "points": "POINTS",
+      "lives_lost": "VIES PERDUES",
+      "new_record": "NOUVEAU RECORD !",
+      "medal_new": "NOUVELLE !",
+      "medal_owned": "ACQUISE",
+      "medal_missing": "À OBTENIR"
+    }
   },
   "powerups": {
     "fireball": "BOULE DE FEU (Transperce & Brûle)",
@@ -266,7 +279,10 @@
     "modal_copy": "COPIER LE CODE",
     "modal_import": "IMPORTER",
     "modal_cancel": "FERMER",
-    "modal_placeholder": "KTX1:..."
+    "modal_placeholder": "KTX1:...",
+    "launch_hint": "Touchez LANCER pour lâcher la balle. Maintenez VORTEX pour l'attirer.",
+    "laser_hint": "Touchez TIRER pour faire feu. Maintenez VORTEX pour attirer la balle.",
+    "rotate_hint": "Tournez votre téléphone pour un plateau plus grand"
   },
   "medals": {
     "title": "MÉDAILLES",

@@ -216,13 +216,15 @@ impl Effects {
                             color: base_col,
                         });
                     }
-                    self.popups.push(FloatingPopup {
-                        x: x + BRICK_POPUP_DX,
-                        y,
-                        text: format_score_popup(points, multiplier),
-                        life: BRICK_POPUP_LIFE,
-                        color: base_col,
-                    });
+                    if let Some(text) = brick_popup_text(points, multiplier) {
+                        self.popups.push(FloatingPopup {
+                            x: x + BRICK_POPUP_DX,
+                            y,
+                            text,
+                            life: BRICK_POPUP_LIFE,
+                            color: base_col,
+                        });
+                    }
                 }
             }
             GameEvent::Explosion { x, y, radius } => {
@@ -549,6 +551,12 @@ fn rand_in(range: (f32, f32)) -> f32 {
     rand::gen_range(range.0, range.1)
 }
 
+/// Score popup of a destroyed brick; a brick destroyed for no points (a sudden death strike)
+/// shows none.
+fn brick_popup_text(points: u64, multiplier: u32) -> Option<String> {
+    (points > 0).then(|| format_score_popup(points, multiplier))
+}
+
 /// Text of a brick score popup: the points, plus the combo multiplier when it exceeds 1.
 fn format_score_popup(points: u64, multiplier: u32) -> String {
     if multiplier > POPUP_MULTIPLIER_HIDDEN_MAX {
@@ -634,6 +642,12 @@ fn draw_popups(popups: &[FloatingPopup], font: &Font) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_brick_worth_nothing_shows_no_popup() {
+        assert_eq!(brick_popup_text(0, 4), None);
+        assert!(brick_popup_text(100, 1).is_some());
+    }
 
     #[test]
     fn per_frame_effect_caps_leave_normal_play_untouched() {

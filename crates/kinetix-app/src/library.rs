@@ -455,7 +455,8 @@ pub fn library_is_loaded() -> bool {
     true
 }
 
-/// The web storage cannot fail a read apart from a missing key: there is nothing to reload.
+/// Nothing to reload on the web: every change reads the stored library again first
+/// (`Library::refresh_from`) and is refused while the storage is unreadable.
 #[cfg(target_arch = "wasm32")]
 pub fn reload_library_if_unloaded(_library: &mut Library) {}
 
