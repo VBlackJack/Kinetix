@@ -49,10 +49,13 @@ Le jeu embarque 8 moteurs de rendu. Par défaut (`Auto`), chaque monde utilise l
 
 Le jeu s'ouvre sur un menu utilisable à la souris, au clavier ou au toucher :
 
-- **Campagne** : choisir un chapitre (monde), puis n'importe quel secteur débloqué. La progression et le meilleur score sont sauvegardés.
+- **Continuer** : reprend la partie en cours, ou lance le prochain secteur à terminer.
+- **Campagne** : choisir un chapitre (monde), puis n'importe quel secteur débloqué. Le meilleur temps, le meilleur score et les médailles sont conservés pour chaque secteur.
+- **Médailles** : trois par secteur : terminé, sans faute (aucune balle perdue) et éclair (sous le temps cible). Elles débloquent des traînées de balle, à choisir dans les options.
+- **Défi du jour** : un secteur par jour, le même pour tout le monde, avec le même tirage de capsules. Il garde une série de jours, et le résultat se partage sous forme de texte. Le jour change à minuit UTC.
 - **Mode satisfaction** : des plateaux détente, sans mort subite et sans progression sauvegardée. Cinq plateaux à chambres d'acier sur la grille habituelle de 15 colonnes, puis trois plateaux à mini-briques (`RINGED PLANET`, `TIDE`, `SPIRAL`) : environ 1 500 petites briques qui dessinent une image dans un cadre d'acier à une seule entrée, pour que la balle y entre et vide le champ de l'intérieur.
-- **Éditeur** : peindre un plateau de 15 x 10, le tester, l'exporter en code de partage, ou appuyer sur `S` pour l'enregistrer dans **Mes niveaux** (jusqu'à 50 niveaux), d'où il peut être rejoué ou supprimé.
-- **Options** : langue, rendu, effets sonores et musique, tous mémorisés.
+- **Éditeur** : peindre un plateau de 15 x 10, le tester, l'exporter en lien de partage, ou appuyer sur `S` pour l'enregistrer dans **Mes niveaux** (jusqu'à 50 niveaux), d'où il peut être rejoué ou supprimé. Ouvrir un lien de partage propose de jouer ou d'enregistrer le niveau, sans jamais le lancer tout seul.
+- **Options** : langue, rendu, volume des effets et de la musique, mouvements réduits, traînée de balle et commandes.
 - **Pause** (`P` ou `Échap`) : reprendre, recommencer, options ou retour au menu.
 
 ### Niveaux à grille fine
@@ -93,7 +96,7 @@ Le son n'est disponible que sur le web pour l'instant : les versions natives son
 
 Un fichier absent repart des valeurs par défaut. Un fichier illisible (corrompu, ou écrit par une version plus récente) est conservé sous le nom `progress.json.bak` avant la première sauvegarde de la session, et le jeu repart des valeurs par défaut. Si aucun dossier de données utilisateur n'est trouvé, la progression n'est pas sauvegardée. Supprimez le fichier pour réinitialiser votre progression.
 
-Les niveaux enregistrés depuis l'éditeur sont rangés à côté, dans `library.json` sur les versions natives (avec la même règle `.bak`), et dans une clé du stockage du navigateur sur le web.
+Les niveaux enregistrés depuis l'éditeur sont rangés à côté, dans `library.json` sur les versions natives (avec la même règle `.bak`), et dans une clé du stockage du navigateur sur le web. Les records (`records.json`), les résultats du défi du jour (`daily.json`), la traînée choisie (`trail.json`) et les volumes (`prefs.json`) suivent le même principe. Les sauvegardes de la version 0.1.0 sont lues telles quelles : les secteurs déjà débloqués comptent comme terminés.
 
 **Compatibilité des sauvegardes et recalibrage des boss historiques** : Les 15 secteurs d'origine (1-15) conservent exactement leurs grilles de briques et leurs drapeaux de boss au sein du **Monde 1 : Grille d'Ignition** (Secteurs 1-100). Les boss historiques des secteurs 5 (`IGNITION WARDEN`), 10 (`CHRONO ARCHON`) et 15 (`OMEGA EMPEROR`) sont recalibrés sur le palier du Monde 1 (`PV = 18`). Les sauvegardes existantes ayant débloqué un secteur entre 1 et 15 conservent ce même secteur débloqué dans le Monde 1 ; les Mondes 2 (Secteurs 101-200) et 3 (Secteurs 201-300) commençant désormais aux secteurs 101 et 201, les sauvegardes qui n'avaient atteint que les secteurs 6 à 15 verront les Mondes 2 et 3 verrouillés jusqu'à ce que les secteurs 101 et 201 soient atteints.
 

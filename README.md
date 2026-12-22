@@ -49,10 +49,13 @@ The game ships 8 renderers. By default (`Auto`) each world uses its own, with it
 
 The game opens on a menu driven by mouse, keyboard or touch:
 
-- **Campaign**: pick a chapter (world), then any unlocked sector. Progress and the high score are saved.
+- **Continue**: resumes the run in progress, or starts the next sector to clear.
+- **Campaign**: pick a chapter (world), then any unlocked sector. Best time, best score and medals are kept for each sector.
+- **Medals**: three per sector: cleared, flawless (no ball lost) and fast (under the target time). They unlock ball trails, chosen in the options.
+- **Daily board**: one sector a day, the same for everybody, with the same capsule draw. It keeps a streak, and the result can be shared as text. The day changes at midnight UTC.
 - **Satisfaction mode**: relaxed boards with no sudden death and no saved progress. Five steel-chamber boards on the regular 15-column grid, then three mini-brick boards (`RINGED PLANET`, `TIDE`, `SPIRAL`): about 1,500 small bricks drawing a picture inside a steel frame with a single entrance, so the ball gets in and clears the field from the inside.
-- **Editor**: paint a 15 x 10 board, test it, export it as a share code, or press `S` to save it into **My levels** (up to 50 levels), from where it can be replayed or deleted.
-- **Options**: language, renderer, sound effects and music, all remembered.
+- **Editor**: paint a 15 x 10 board, test it, export it as a share link, or press `S` to save it into **My levels** (up to 50 levels), from where it can be replayed or deleted. Opening a share link offers to play or save the level, and never starts it alone.
+- **Options**: language, renderer, volume of the effects and of the music, reduced motion, ball trail and controls.
 - **Pause** (`P` or `Esc`): resume, restart, options or back to the menu.
 
 ### Fine-grid levels
@@ -93,7 +96,7 @@ Sound is web-only for now: native builds are silent. Progress (high score, unloc
 
 A missing file starts from the defaults. A file that cannot be read (corrupt, or written by a newer version) is kept as `progress.json.bak` before the first save of the session, and the game starts from the defaults. If no user data directory can be resolved, progress is not saved. Delete the file to reset your progress.
 
-Levels saved from the editor live next to it in `library.json` on native builds (with the same `.bak` rule), and in one browser storage key on the web.
+Levels saved from the editor live next to it in `library.json` on native builds (with the same `.bak` rule), and in one browser storage key on the web. Records (`records.json`), daily results (`daily.json`), the chosen trail (`trail.json`) and the volumes (`prefs.json`) follow the same pattern. Saves from version 0.1.0 are read as they are: sectors already unlocked count as cleared.
 
 **Save compatibility and legacy boss re-tiering**: The original 15 sectors (1-15) preserve their exact brick layouts and boss flags inside **World 1: Ignition Grid** (Sectors 1-100). Legacy bosses at sectors 5 (`IGNITION WARDEN`), 10 (`CHRONO ARCHON`), and 15 (`OMEGA EMPEROR`) are re-tiered to World 1 (`HP = 18`). Existing saves that had unlocked any sector in 1-15 keep that exact sector unlocked in World 1; Worlds 2 (Sectors 101-200) and 3 (Sectors 201-300) now start at sectors 101 and 201, so saves that had only reached sectors 6-15 will see Worlds 2 and 3 locked until sector 101 / 201 is reached.
 

@@ -7,6 +7,16 @@ All notable changes to this project are documented in this file. The format foll
 ## [Unreleased]
 
 ### Added
+- Redesigned menus and in-game display for computer, tablet and phone, in portrait and landscape.
+- A look for each world: painted backdrop, renderer and boss drawing. The `Auto` renderer picks them; `F1` or the options page still forces one renderer everywhere.
+- One boss behaviour per world, with its own movement and attacks.
+- Best time, best score and three medals per sector (cleared, flawless, fast), shown on the result card and on the sector pages.
+- `Continue` button on the home page.
+- Daily board: the same sector and the same capsule draw for everybody, with a streak and a result to share.
+- Share links for levels: opening one offers to play or save the level.
+- Eight ball trails unlocked by medals, and six achievements.
+- Volume settings for the effects and the music, and a reduced motion setting.
+- Link preview image and home screen icons on the web.
 - Loading bar on the web page, and a readable error screen with a retry button when the game cannot start.
 - Sounds for a lost life, a cleared sector and a game over.
 - Level codes can be imported and exported through the clipboard on native builds.
@@ -14,6 +24,8 @@ All notable changes to this project are documented in this file. The format foll
 - Smoke test that starts the real web bundle in headless Chrome, and a Linux CI job.
 
 ### Changed
+- Boss fights are shorter: bosses have fewer hit points.
+- A ball that touches neither the paddle, a boss nor a breakable brick for ten seconds is nudged out of its loop.
 - `R` asks for a second press before it restarts a run in progress.
 - Victory and game over screens stay up for at least half a second.
 - Winning the last campaign sector leads back to the chapters page.
@@ -22,6 +34,7 @@ All notable changes to this project are documented in this file. The format foll
 - `main.rs` is split into rendering, effects, hotkeys, editor input and resume modules.
 
 ### Fixed
+- Lasers could pass through mini-bricks at low frame rates.
 - Testing a level from the editor damaged the drawn board.
 - Two tabs or windows could erase each other's saved levels.
 - On touch screens the paddle could stop answering after a pause.
