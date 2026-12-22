@@ -4,6 +4,16 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+- Sound in the Windows build: the same effects and music as the web build, synthesized by the game with no audio file. The macOS and Linux builds stay silent.
+- On Windows, the sound stops while the window is not in front and follows the default output of Windows.
+- `KINETIX_NO_SOUND=1` starts the game without opening the audio output.
+
+### Changed
+- A sound or volume choice saved by an earlier, silent Windows version now applies: if there is no sound, press `M` (effects) and `B` (music), or look at the volumes in the options.
+
 ## [0.2.0] - 2026-12-22
 
 ### Added

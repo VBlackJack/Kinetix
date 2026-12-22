@@ -183,7 +183,7 @@ function Get-BuildId {
 
 function Get-MiniquadGlJs {
     # Locates miniquad's gl.js through cargo metadata so it matches Cargo.lock.
-    $json = cargo metadata --format-version 1 --locked
+    $json = cargo metadata --format-version 1 --locked --filter-platform $WasmTarget
     if ($LASTEXITCODE -ne 0) { throw "cargo metadata failed (exit $LASTEXITCODE)" }
     $meta = $json | ConvertFrom-Json
     $pkg = @($meta.packages | Where-Object { $_.name -eq $MiniquadPackage }) | Select-Object -First 1
