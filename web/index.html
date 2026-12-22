@@ -361,10 +361,21 @@
       });
     }
 
+    // The dialog field holds one line: the text to copy is kept aside with its line breaks.
+    const LINE_BREAK_SHOWN = " | ";
+    let modalShareText = "";
+
+    function copyText(text) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).catch(() => {});
+      }
+    }
+
     function openModal(mode, message, value, placeholder, okLabel, closeLabel) {
       modalMode = mode;
       modalMsg.textContent = message;
-      modalInput.value = value || "";
+      modalShareText = mode === "share" ? value || "" : "";
+      modalInput.value = (value || "").split("\n").join(LINE_BREAK_SHOWN);
       modalInput.placeholder = placeholder || "";
       modalInput.readOnly = mode === "share";
       modalOk.textContent = okLabel;
@@ -389,9 +400,7 @@
     });
     modalOk.addEventListener("click", () => {
       if (modalMode === "share") {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(modalInput.value).catch(() => {});
-        }
+        copyText(modalShareText);
         closeModal();
       } else if (modalMode === "import") {
         const trimmed = modalInput.value.trim();
@@ -667,11 +676,36 @@
             const message = readUtf8(msgPtr, msgLen);
             const copyLabel = readUtf8(copyPtr, copyLen);
             const closeLabel = readUtf8(closePtr, closeLen);
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-              navigator.clipboard.writeText(code).catch(() => {});
-            }
+            copyText(code);
             openModal("share", message, code, "", copyLabel, closeLabel);
           } catch (_) {}
+        };
+        // Returns 1 when the share sheet of the browser took the text, 2 when it was copied and
+        // shown in the dialog, 0 on failure.
+        importObject.env.kinetix_share_text = function (
+          textPtr, textLen, msgPtr, msgLen, copyPtr, copyLen, closePtr, closeLen
+        ) {
+          try {
+            const text = readUtf8(textPtr, textLen);
+            const message = readUtf8(msgPtr, msgLen);
+            const copyLabel = readUtf8(copyPtr, copyLen);
+            const closeLabel = readUtf8(closePtr, closeLen);
+            const showInDialog = () => {
+              copyText(text);
+              openModal("share", message, text, "", copyLabel, closeLabel);
+            };
+            if (navigator.share) {
+              navigator.share({ text }).catch((error) => {
+                // Closing the share sheet is a choice, anything else falls back to the dialog.
+                if (!error || error.name !== "AbortError") showInDialog();
+              });
+              return 1;
+            }
+            showInDialog();
+            return 2;
+          } catch (_) {
+            return 0;
+          }
         };
         importObject.env.kinetix_request_import_level = function (
           msgPtr, msgLen, phPtr, phLen, importPtr, importLen, closePtr, closeLen

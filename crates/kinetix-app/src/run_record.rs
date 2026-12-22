@@ -19,6 +19,7 @@
 
 use kinetix_core::physics::{GameWorld, SessionStatus};
 
+use crate::daily::DailyState;
 use crate::play_source::{progress_frozen, PlaySource};
 use crate::records::{Medals, Records, RunResult};
 
@@ -90,16 +91,19 @@ impl BoardTracker {
 pub enum Ledger {
     /// The campaign records of this sector.
     Campaign(usize),
+    /// The daily results of this day.
+    Daily(u32),
     /// Nothing is ever written.
     None,
 }
 
-/// Only an untainted campaign board writes campaign records; developer mode writes nothing.
+/// Only an untainted campaign board writes campaign records and only an untainted daily run
+/// writes daily results; developer mode writes nothing.
 pub fn ledger(source: PlaySource, tainted: bool, campaign_board: bool, sector: usize) -> Ledger {
-    if !progress_frozen(source, tainted) && campaign_board {
-        Ledger::Campaign(sector)
-    } else {
-        Ledger::None
+    match source {
+        PlaySource::Daily { day } if !tainted => Ledger::Daily(day),
+        _ if !progress_frozen(source, tainted) && campaign_board => Ledger::Campaign(sector),
+        _ => Ledger::None,
     }
 }
 
@@ -122,6 +126,8 @@ pub struct BoardReport {
     pub medals: Option<ReportMedals>,
     pub new_time_record: bool,
     pub new_score_record: bool,
+    /// Streak of cleared daily boards, for a daily board that was won.
+    pub streak: Option<u32>,
 }
 
 /// Registers a finished board in the ledger it belongs to and describes it. A lost board is
@@ -133,6 +139,7 @@ pub fn report_board(
     run: &RunResult,
     unlocked: usize,
     records: &mut Records,
+    daily: &mut DailyState,
 ) -> BoardReport {
     let mut report = BoardReport {
         time_sec: run.time_sec,
@@ -154,6 +161,21 @@ pub fn report_board(
             }
             report.medals = Some(ReportMedals { won_now, owned });
             report.best_time_sec = records.sector(sector).and_then(|r| r.best_time());
+        }
+        Ledger::Daily(day) => {
+            let owned = daily.medals(day);
+            let mut won_now = Medals::default();
+            if end == BoardEnd::Won {
+                let had_score = daily.results(day).is_some_and(|r| r.best_score() > 0);
+                let outcome = daily.register(day, run).results;
+                won_now = Medals::from_run(run).without(owned);
+                report.new_time_record =
+                    outcome.time_improved && outcome.previous_best_time.is_some();
+                report.new_score_record = outcome.score_improved && had_score;
+                report.streak = Some(daily.current_streak(day));
+            }
+            report.medals = Some(ReportMedals { won_now, owned });
+            report.best_time_sec = daily.results(day).and_then(|r| r.best_time());
         }
         Ledger::None => {}
     }
@@ -245,6 +267,7 @@ mod tests {
             &run(30.0, 100, 1),
             0,
             &mut records,
+            &mut DailyState::default(),
         );
         let medals = report.medals.expect("campaign medals");
         assert!(medals.won_now.cleared && medals.won_now.fast && !medals.won_now.flawless);
@@ -255,6 +278,7 @@ mod tests {
             &run(20.0, 200, 0),
             1,
             &mut records,
+            &mut DailyState::default(),
         );
         let medals = again.medals.expect("campaign medals");
         assert!(medals.won_now.flawless && !medals.won_now.cleared);
@@ -271,6 +295,7 @@ mod tests {
             &run(30.0, 100, 3),
             3,
             &mut records,
+            &mut DailyState::default(),
         );
         assert_eq!(records, Records::default());
         let medals = lost.medals.expect("owned medals are shown");
@@ -281,8 +306,45 @@ mod tests {
             &run(30.0, 100, 0),
             3,
             &mut records,
+            &mut DailyState::default(),
         );
         assert_eq!(records, Records::default());
         assert_eq!(free.medals, None);
+    }
+
+    #[test]
+    fn a_daily_win_writes_the_daily_results_only_and_keeps_the_streak() {
+        assert_eq!(
+            ledger(PlaySource::Daily { day: 9 }, false, false, 4),
+            Ledger::Daily(9)
+        );
+        assert_eq!(
+            ledger(PlaySource::Daily { day: 9 }, true, false, 4),
+            Ledger::None
+        );
+        let mut records = Records::default();
+        let mut daily = DailyState::default();
+        for (day, streak) in [(9, 1), (10, 2), (10, 2)] {
+            let report = report_board(
+                BoardEnd::Won,
+                Ledger::Daily(day),
+                &run(30.0, 100, 0),
+                0,
+                &mut records,
+                &mut daily,
+            );
+            assert_eq!(report.streak, Some(streak));
+        }
+        assert_eq!(records, Records::default());
+        let lost = report_board(
+            BoardEnd::Lost,
+            Ledger::Daily(11),
+            &run(30.0, 100, 3),
+            0,
+            &mut records,
+            &mut daily,
+        );
+        assert_eq!(lost.streak, None);
+        assert_eq!(daily.last_cleared_day(), Some(10));
     }
 }

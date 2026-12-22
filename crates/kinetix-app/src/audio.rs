@@ -35,6 +35,16 @@ extern "C" {
         close_ptr: *const u8,
         close_len: u32,
     );
+    fn kinetix_share_text(
+        text_ptr: *const u8,
+        text_len: u32,
+        msg_ptr: *const u8,
+        msg_len: u32,
+        copy_ptr: *const u8,
+        copy_len: u32,
+        close_ptr: *const u8,
+        close_len: u32,
+    ) -> u32;
     fn kinetix_request_import_level(
         msg_ptr: *const u8,
         msg_len: u32,
@@ -155,6 +165,56 @@ pub fn share_level_code(code: &str, _message: &str, _copy_label: &str, _close_la
     macroquad::miniquad::window::clipboard_set(code);
     // Setting reports nothing: read back to know whether it worked.
     macroquad::miniquad::window::clipboard_get().as_deref() == Some(code)
+}
+
+/// How a shared text left the game.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shared {
+    /// The share sheet of the system took it.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    Sheet,
+    /// It was copied to the clipboard.
+    Copied,
+    Failed,
+}
+
+/// Result code of the page: the share sheet was opened.
+#[cfg(target_arch = "wasm32")]
+const WEB_SHARED_SHEET: u32 = 1;
+/// Result code of the page: the text was copied and shown in the dialog.
+#[cfg(target_arch = "wasm32")]
+const WEB_SHARED_COPIED: u32 = 2;
+
+/// Shares a text (web: the share sheet when the browser has one, else clipboard and the DOM
+/// dialog; native: clipboard).
+#[cfg(target_arch = "wasm32")]
+pub fn share_text(text: &str, message: &str, copy_label: &str, close_label: &str) -> Shared {
+    let code = unsafe {
+        kinetix_share_text(
+            text.as_ptr(),
+            text.len() as u32,
+            message.as_ptr(),
+            message.len() as u32,
+            copy_label.as_ptr(),
+            copy_label.len() as u32,
+            close_label.as_ptr(),
+            close_label.len() as u32,
+        )
+    };
+    match code {
+        WEB_SHARED_SHEET => Shared::Sheet,
+        WEB_SHARED_COPIED => Shared::Copied,
+        _ => Shared::Failed,
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn share_text(text: &str, message: &str, copy_label: &str, close_label: &str) -> Shared {
+    if share_level_code(text, message, copy_label, close_label) {
+        Shared::Copied
+    } else {
+        Shared::Failed
+    }
 }
 
 /// Set by a native import request, consumed by the next poll.

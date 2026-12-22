@@ -322,6 +322,7 @@ pub(super) fn build(layout: &mut PageLayout, model: &MenuModel, list_page: usize
         PageId::Library => build_library(layout, &space, model, list_page),
         PageId::Achievements => build_achievements(layout, &space, model),
         PageId::Shared => build_shared(layout, &space, model),
+        PageId::Daily => build_daily(layout, &space, model),
     }
 }
 
@@ -905,6 +906,25 @@ fn build_shared(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
         space,
         Label::Key("menu.shared.title"),
         Some(Label::Text(name)),
+        buttons,
+    );
+}
+
+fn build_daily(layout: &mut PageLayout, space: &Space, model: &MenuModel) {
+    let mut buttons = vec![("daily.play", Activation::Emit(MenuAction::StartDaily), true)];
+    if model.daily_shareable {
+        buttons.push((
+            "share.button",
+            Activation::Emit(MenuAction::ShareDaily),
+            false,
+        ));
+    }
+    buttons.push(("menu.common.button.back", Activation::Back, false));
+    button_stack(
+        layout,
+        space,
+        Label::Key("daily.title"),
+        Some(Label::Text(model.daily_summary.clone())),
         buttons,
     );
 }

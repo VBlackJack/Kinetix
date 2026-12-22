@@ -30,7 +30,7 @@ mod vfx;
 
 use audio::{
     is_touch_device, pointer_lock_active, set_document_lang, set_pointer_bounds, set_resume_mask,
-    sync_pointer_x, SoundBank,
+    share_text, sync_pointer_x, Shared, SoundBank,
 };
 use dev::{handle_dev_keys, toggle_dev_mode, DevKeys, DevState, ProgressGuard};
 use editor_input::{handle_editor_input, EditorContext};
@@ -42,6 +42,7 @@ use input::{
     is_end_status, logical_touches, pointer_drives_paddle, touch_deck_layout, EndScreenGate,
     NativeGrabState, PaintGate, RestartConfirm, TouchDeckState,
 };
+use kinetix_app::daily;
 use kinetix_app::library::{
     load_library, read_stored_library, reload_library_if_unloaded, save_library,
 };
@@ -75,15 +76,16 @@ use render::{
 use resume::{mask_restart_confirm, resume_mask_for, MenuPlay};
 use session::{
     advance_after_victory, apply_session_pause_action, delete_library_level, enter_editor,
-    level_label, live_campaign_sector, restart_current, resume_live_run, start_editor_test,
-    start_library_level, start_run_from_title, start_satisfaction, sync_progress,
-    victory_continues, victory_outcome, LibraryOutcome, PauseOutcome, RestartOutcome, SaveTracker,
-    Session, VictoryOutcome,
+    level_label, live_campaign_sector, restart_current, resume_live_run, start_daily,
+    start_editor_test, start_library_level, start_run_from_title, start_satisfaction,
+    sync_progress, victory_continues, victory_outcome, LibraryOutcome, PauseOutcome,
+    RestartOutcome, SaveTracker, Session, VictoryOutcome,
 };
 use title::{
     add_menu_details, build_menu_model, build_worlds, continue_info, continue_sector,
-    is_sector_unlocked, open_menu_page, pointer_frame, read_menu_input, MenuDetails,
-    MenuModelCache, MenuModelKey, MenuModelSource, WheelPager,
+    daily_share_text, daily_view, is_sector_unlocked, open_menu_page, pointer_frame,
+    read_menu_input, shareable_day, MenuDetails, MenuModelCache, MenuModelKey, MenuModelSource,
+    WheelPager,
 };
 use tuning::*;
 use vfx::{additive_material, nebula_material, Starfield, WarpGrid};
@@ -368,6 +370,8 @@ async fn main() {
     let mut menu_model = MenuModelCache::new();
     // Sector started last from the menu, focused first when its world is opened again.
     let mut last_started_sector: Option<usize> = None;
+    // True while the power-up generator holds the seed of a daily board.
+    let mut daily_seeded = false;
     // True once a campaign run was played, so that Continue may take it up again.
     let mut campaign_run_started = false;
     // Arena position of the pointer over the menu (title or pause), for the resume mask.
@@ -405,6 +409,7 @@ async fn main() {
             save_tracker.persist(&world, theme_idx, lang == Language::Fr, now_sec);
             break;
         }
+        let today = daily::day_number(miniquad::date::now() as u64);
         let raw_dt = get_frame_time().min(MAX_FRAME_DT);
         let dt = effects.advance_hit_stop(raw_dt);
 
@@ -619,6 +624,10 @@ async fn main() {
                 live.is_some(),
                 world.max_unlocked_level == 0,
             );
+            let view = daily_view(i18n, &level_pack.levels, &profile.daily, today);
+            model.daily = Some(view.info);
+            model.daily_summary = view.summary;
+            model.daily_shareable = view.shareable;
             model.canvas = menu_canvas;
             model.touch = touch_mode;
             model.reduce_motion = reduce_motion;
@@ -744,6 +753,32 @@ async fn main() {
                                 Err(_) => LibraryOutcome::Missing,
                             };
                             effects.push_library_toast(i18n, theme, &outcome);
+                        }
+                        MenuAction::StartDaily => {
+                            start_daily(
+                                &mut session,
+                                &mut world,
+                                &mut dev_state,
+                                &level_pack.levels,
+                                today,
+                            );
+                            menu.open_home(arena_pointer);
+                            screen = AppScreen::InGame;
+                        }
+                        MenuAction::ShareDaily => {
+                            if let Some(day) = shareable_day(&profile.daily, today) {
+                                let text =
+                                    daily_share_text(i18n, &level_pack.levels, &profile.daily, day);
+                                let shared = share_text(
+                                    &text,
+                                    i18n.t("daily.share_prompt"),
+                                    i18n.t("share.copy_button"),
+                                    i18n.t("touch.modal_cancel"),
+                                );
+                                if shared == Shared::Copied {
+                                    effects.push_toast(i18n.t("share.copied"), theme.text_accent);
+                                }
+                            }
                         }
                         MenuAction::OpenEditor => {
                             reload_library_if_unloaded(&mut library);
@@ -1062,6 +1097,12 @@ async fn main() {
             }
         }
 
+        // Leaving the daily board for anything else gives the power-ups a fresh seed again.
+        if matches!(session.source, PlaySource::Daily { .. }) {
+            daily_seeded = true;
+        } else if std::mem::take(&mut daily_seeded) {
+            world.reseed((miniquad::date::now() * MS_PER_SEC) as u64);
+        }
         campaign_run_started |=
             screen == AppScreen::InGame && session.source == PlaySource::Campaign;
         profile.observe(&world, &session, &dev_state);
@@ -1159,7 +1200,12 @@ async fn main() {
         let campaign_world = level_pack
             .levels
             .get(world.current_level_idx)
-            .filter(|_| session.source == PlaySource::Campaign)
+            .filter(|_| {
+                matches!(
+                    session.source,
+                    PlaySource::Campaign | PlaySource::Daily { .. }
+                )
+            })
             .map(|level| level.world);
         backdrop_art.update(
             match campaign_world {

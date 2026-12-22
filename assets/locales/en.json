@@ -219,6 +219,7 @@
       "time": "TIME",
       "best_time": "BEST TIME",
       "points": "POINTS",
+      "streak": "STREAK",
       "lives_lost": "LIVES LOST",
       "new_record": "NEW RECORD!",
       "medal_new": "NEW!",
@@ -302,6 +303,7 @@
   },
   "daily": {
     "title": "DAILY BOARD",
+    "share_prompt": "Your result (copy to share):",
     "play": "PLAY TODAY'S BOARD",
     "done": "DAILY BOARD CLEARED",
     "streak": "STREAK: {count}",
@@ -348,6 +350,7 @@
     "prism": "PRISM"
   },
   "share": {
+    "copy_button": "COPY",
     "button": "SHARE",
     "copied": "COPIED TO CLIPBOARD",
     "link_button": "COPY LINK",

@@ -29,6 +29,8 @@ pub enum PlaySource {
     Library(u32),
     /// A board launched from the level editor.
     EditorTest,
+    /// The daily board of `day` (days since 1970-01-01 UTC), captured when the run started.
+    Daily { day: u32 },
 }
 
 impl PlaySource {
@@ -37,7 +39,9 @@ impl PlaySource {
         match self {
             Self::Campaign => PackRules::CAMPAIGN,
             Self::Satisfaction => PackRules::non_campaign(false),
-            Self::Library(_) | Self::EditorTest => PackRules::non_campaign(true),
+            Self::Library(_) | Self::EditorTest | Self::Daily { .. } => {
+                PackRules::non_campaign(true)
+            }
         }
     }
 }
@@ -71,6 +75,14 @@ mod tests {
             assert!(!rules.campaign);
             assert!(rules.sudden_death);
         }
+    }
+
+    #[test]
+    fn the_daily_board_has_sudden_death_and_never_saves_progress() {
+        let source = PlaySource::Daily { day: 20_000 };
+        assert!(source.pack_rules().sudden_death);
+        assert!(!source.pack_rules().campaign);
+        assert!(progress_frozen(source, false));
     }
 
     #[test]

@@ -334,6 +334,9 @@ pub const HAZARD_RIM_COLOR: Color = Color::new(0.0, 0.0, 0.0, 0.6);
 /// and the menu title size, `SIZE_HOME_TITLE`, is only warmed for the title string).
 pub const UI_FONT_SIZES: [u16; 14] = [14, 16, 17, 21, 22, 23, 24, 26, 28, 29, 30, 32, 34, 48];
 
+/// Between the board, the streak and the best time on the daily page.
+pub const DAILY_SUMMARY_SEPARATOR: &str = "  |  ";
+
 // ---- Pointer lock resume gestures (must match RESUME_* in web/index.html) ----
 pub const RESUME_CLICK: u32 = 1;
 pub const RESUME_SPACE: u32 = 2;

@@ -22,6 +22,7 @@ use crate::effects::Effects;
 use crate::render::hud::{CardMedals, ResultCard};
 use crate::render::MALUS_COLOR;
 use crate::session::Session;
+use kinetix_app::daily::DailyState;
 use kinetix_app::records::Records;
 use kinetix_app::run_record::{ledger, report_board, BoardEnd, BoardReport, BoardTracker, Ledger};
 use kinetix_app::storage::SaveError;
@@ -31,6 +32,7 @@ use kinetix_core::physics::GameWorld;
 /// Stored results and what is derived from them for the current board.
 pub(crate) struct Profile {
     pub(crate) records: Records,
+    pub(crate) daily: DailyState,
     pub(crate) tracker: BoardTracker,
     card: ResultCard,
     /// Something the menu shows from the profile changed.
@@ -47,6 +49,7 @@ impl Profile {
     pub(crate) fn load() -> Self {
         Self {
             records: Records::load().unwrap_or_default(),
+            daily: DailyState::load().unwrap_or_default(),
             tracker: BoardTracker::default(),
             card: ResultCard::default(),
             menu_changed: false,
@@ -78,11 +81,27 @@ impl Profile {
         );
         let run = self.tracker.run_result(world);
         let unlocked = self.tracker.unlocked_before();
-        let report = report_board(end, ledger, &run, unlocked, &mut self.records);
+        let report = report_board(
+            end,
+            ledger,
+            &run,
+            unlocked,
+            &mut self.records,
+            &mut self.daily,
+        );
         self.card = card_from(&report);
-        if end == BoardEnd::Won && matches!(ledger, Ledger::Campaign(_)) {
-            let saved = self.records.save();
-            self.note_save(saved);
+        if end == BoardEnd::Won {
+            match ledger {
+                Ledger::Campaign(_) => {
+                    let saved = self.records.save();
+                    self.note_save(saved);
+                }
+                Ledger::Daily(_) => {
+                    let saved = self.daily.save();
+                    self.note_save(saved);
+                }
+                Ledger::None => {}
+            }
         }
         self.menu_changed = true;
     }
@@ -113,5 +132,6 @@ fn card_from(report: &BoardReport) -> ResultCard {
         }),
         new_time_record: report.new_time_record,
         new_score_record: report.new_score_record,
+        streak: report.streak,
     }
 }

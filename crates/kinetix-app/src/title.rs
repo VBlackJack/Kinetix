@@ -17,10 +17,11 @@
 //! Title screen: world / sector selection logic, keyboard input and drawing.
 
 use crate::tuning::*;
+use kinetix_app::daily::{self, DailyState};
 use kinetix_app::library::{Library, MAX_LIBRARY_LEVELS};
 use kinetix_app::menu::{
-    ContinueInfo, LibraryEntry as MenuLibraryEntry, LibraryId, Menu, MenuInput, MenuModel,
-    NextTrail, PageId, ProgressCard, SectorExtra, SectorRow, WorldExtra, WorldRow,
+    ContinueInfo, DailyInfo, LibraryEntry as MenuLibraryEntry, LibraryId, Menu, MenuInput,
+    MenuModel, NextTrail, PageId, ProgressCard, SectorExtra, SectorRow, WorldExtra, WorldRow,
 };
 use kinetix_app::records::Records;
 use kinetix_app::trails::TrailCatalog;
@@ -242,6 +243,83 @@ pub(crate) fn continue_info(
         resumes_live_run,
         fresh,
     })
+}
+
+/// What the Home entry and the page of the daily board show.
+pub(crate) struct DailyView {
+    pub(crate) info: DailyInfo,
+    /// Board, streak and best time of today.
+    pub(crate) summary: String,
+    pub(crate) shareable: bool,
+}
+
+/// The latest daily result worth sharing: today's, or yesterday's for a run that was finished
+/// around midnight.
+pub(crate) fn shareable_day(daily: &DailyState, today: u32) -> Option<u32> {
+    daily
+        .last_cleared_day()
+        .filter(|&day| day.saturating_add(1) >= today && day <= today)
+}
+
+/// Describes today's board from the stored daily results.
+pub(crate) fn daily_view(
+    i18n: &I18nCatalog,
+    levels: &[LevelDef],
+    daily: &DailyState,
+    today: u32,
+) -> DailyView {
+    let name = levels
+        .get(daily::sector_for_day(today, levels))
+        .map(short_name)
+        .unwrap_or_default();
+    let done_today = daily.results(today).is_some();
+    let streak = daily.current_streak(today);
+    let mut parts = vec![
+        name.clone(),
+        i18n.t("daily.streak")
+            .replace("{count}", &streak.to_string()),
+    ];
+    if let Some(time) = daily.results(today).and_then(|r| r.best_time()) {
+        parts.push(
+            i18n.t("daily.best_time")
+                .replace("{time}", &daily::format_time(time)),
+        );
+    } else if daily.best_streak() > 0 {
+        parts.push(
+            i18n.t("daily.best_streak")
+                .replace("{count}", &daily.best_streak().to_string()),
+        );
+    }
+    DailyView {
+        info: DailyInfo {
+            name,
+            done_today,
+            streak,
+        },
+        summary: parts.join(DAILY_SUMMARY_SEPARATOR),
+        shareable: shareable_day(daily, today).is_some(),
+    }
+}
+
+/// The text shared for the daily result of `day`.
+pub(crate) fn daily_share_text(
+    i18n: &I18nCatalog,
+    levels: &[LevelDef],
+    daily: &DailyState,
+    day: u32,
+) -> String {
+    let level = levels.get(daily::sector_for_day(day, levels));
+    let results = daily.results(day);
+    daily::share_text(
+        i18n.t("share.daily"),
+        &daily::ShareData {
+            day,
+            sector_name: &level.map(short_name).unwrap_or_default(),
+            time_sec: results.and_then(|r| r.best_time()),
+            medals: daily.medals(day),
+            streak: daily.current_streak(day),
+        },
+    )
 }
 
 /// Adds the continue target, the medals and the best times to a model made by

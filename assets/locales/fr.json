@@ -219,6 +219,7 @@
       "time": "TEMPS",
       "best_time": "RECORD",
       "points": "POINTS",
+      "streak": "SÉRIE",
       "lives_lost": "VIES PERDUES",
       "new_record": "NOUVEAU RECORD !",
       "medal_new": "NOUVELLE !",
@@ -302,6 +303,7 @@
   },
   "daily": {
     "title": "DÉFI DU JOUR",
+    "share_prompt": "Votre résultat (à copier pour le partager) :",
     "play": "JOUER LE DÉFI",
     "done": "DÉFI RÉUSSI",
     "streak": "SÉRIE : {count}",
@@ -348,6 +350,7 @@
     "prism": "PRISME"
   },
   "share": {
+    "copy_button": "COPIER",
     "button": "PARTAGER",
     "copied": "COPIÉ DANS LE PRESSE-PAPIERS",
     "link_button": "COPIER LE LIEN",
