@@ -372,6 +372,7 @@ mod tests {
     use crate::{RAW_EN, RAW_FONT, RAW_FR, RAW_GAME_CONFIG, RAW_LEVELS, RAW_THEMES};
     use kinetix_app::play_source::PlaySource;
     use kinetix_core::config::{GameConfig, LevelPack, ThemeRegistry};
+    use kinetix_core::physics::{BrickKind, GameWorld};
     use std::collections::BTreeSet;
 
     #[test]
@@ -390,6 +391,27 @@ mod tests {
                 "{code}: editor help is {width:.0}px, limit {HUD_FOOTER_MAX_W:.0}px"
             );
         }
+    }
+
+    #[test]
+    fn the_editor_lines_stay_clear_of_every_brick_and_of_each_other() {
+        let cfg: GameConfig = serde_json::from_str(RAW_GAME_CONFIG).expect("config");
+        let levels: LevelPack = serde_json::from_str(RAW_LEVELS).expect("levels");
+        let paddle_top = cfg.arena.paddle_y - cfg.paddle.height;
+        let middle = cfg.arena.width * 0.5;
+        let height = cfg.arena.height;
+        let mut world = GameWorld::new(cfg, &levels.levels);
+        world.clear_bricks();
+        // Painting down the whole arena fills every row the editor has.
+        for y in 0..height as u16 {
+            world.paint_brick_at(middle, f32::from(y), Some(BrickKind::Explosive));
+        }
+        let lowest = world.bricks.iter().map(|b| b.y + b.h).fold(0.0, f32::max);
+        assert!(lowest > 0.0, "nothing was painted");
+        assert!(HUD_BANNER_Y - f32::from(HUD_BANNER_SIZE) > lowest);
+        assert!(HUD_EDITOR_SAVE_HINT_Y - f32::from(HUD_FOOTER_SIZE) >= HUD_BANNER_Y);
+        assert!(HUD_EDITOR_SAVE_HINT_Y < paddle_top);
+        assert!(HUD_EDITOR_SAVE_HINT_Y < HUD_FOOTER_Y - f32::from(HUD_FOOTER_SIZE));
     }
 
     #[test]

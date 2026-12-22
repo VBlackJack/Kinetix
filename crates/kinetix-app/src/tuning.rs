@@ -240,11 +240,12 @@ pub const HUD_SUB_BAR_GAP: f32 = 16.0;
 pub const HUD_SUB_BAR_MAX_W: f32 = HUD_RIGHT_DX - HUD_TEXT_DX - HUD_SUB_BAR_GAP;
 pub const HUD_SUB_BAR_SEPARATOR: &str = "    ";
 pub const HUD_BANNER_X: f32 = 72.0;
-pub const HUD_BANNER_Y: f32 = 138.0;
+/// Baseline of the editor title, under the lowest brick row and above the paddle.
+pub const HUD_BANNER_Y: f32 = 944.0;
 pub const HUD_BANNER_SIZE: u16 = 28;
 /// Vertical gap between the editor banner and the hint about saving the board to the library.
 pub const HUD_EDITOR_SAVE_HINT_DY: f32 = 32.0;
-/// Editor hint about saving the board to the library, drawn under the banner.
+/// Editor hint about saving the board to the library, drawn under the title.
 pub const HUD_EDITOR_SAVE_HINT_Y: f32 = HUD_BANNER_Y + HUD_EDITOR_SAVE_HINT_DY;
 pub const HUD_FOOTER_Y: f32 = 1058.0;
 /// Baseline area of the launch hint and of the hotkey line, above the paddle.
