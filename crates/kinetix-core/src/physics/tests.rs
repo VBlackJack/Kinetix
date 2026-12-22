@@ -1317,3 +1317,92 @@ fn a_laser_does_not_jump_over_a_mini_brick_on_a_slow_frame() {
     w.update(MAX_FRAME_DT, &mut Vec::new());
     assert!(w.bricks.is_empty());
 }
+
+/// Ball heading up and left at `degrees` from the vertical.
+fn ball_at_angle(degrees: f32) -> Ball {
+    let mut ball = world().balls[0].clone();
+    let angle = degrees.to_radians();
+    ball.vx = -angle.sin();
+    ball.vy = -angle.cos();
+    ball
+}
+
+/// Nudges once and returns the new angle from the vertical, checking what must not change.
+fn nudged_angle(ball: &mut Ball) -> f32 {
+    let speed = ball.speed;
+    ball.nudge_away_from_vertical(world().config.gameplay.ball_trap_nudge_deg.to_radians());
+    assert!(ball.vx < 0.0 && ball.vy < 0.0, "still up and left");
+    assert!((ball.vx.hypot(ball.vy) - 1.0).abs() < EPS);
+    assert!(ball.vy.abs() >= MIN_VERTICAL_RATIO);
+    assert_eq!(ball.speed, speed);
+    ball.vx.abs().atan2(ball.vy.abs()).to_degrees()
+}
+
+#[test]
+fn a_nudge_turns_a_near_vertical_ball_away_from_the_vertical() {
+    let mut ball = ball_at_angle(2.5);
+    let step = world().config.gameplay.ball_trap_nudge_deg;
+    assert!((nudged_angle(&mut ball) - (2.5 + step)).abs() < EPS);
+}
+
+#[test]
+fn a_nudge_brings_a_flat_ball_back_to_a_steep_angle() {
+    let flat = MIN_VERTICAL_RATIO.acos().to_degrees();
+    let mut ball = ball_at_angle(flat);
+    assert!(nudged_angle(&mut ball) < 30.0);
+}
+
+#[test]
+fn a_nudge_at_the_widest_angle_wraps_to_a_steep_one() {
+    let mut ball = ball_at_angle(NUDGE_MAX_ANGLE_DEG);
+    let after = nudged_angle(&mut ball);
+    assert!(after > NUDGE_STEEP_ANGLE_DEG && after < 30.0, "{after}");
+}
+
+#[test]
+fn successive_nudges_keep_reaching_new_angles() {
+    let mut ball = ball_at_angle(2.5);
+    let angles: Vec<f32> = (0..40).map(|_| nudged_angle(&mut ball)).collect();
+    for (i, angle) in angles.iter().enumerate() {
+        assert!(
+            angles[i + 1..]
+                .iter()
+                .all(|other| (other - angle).abs() > 0.1),
+            "{angle} comes back: {angles:?}"
+        );
+    }
+}
+
+/// Signed horizontal angle, in degrees, of a ball 2.5 degrees left of the vertical after one
+/// stalled `update` on a board loaded with `rules`.
+fn angle_after_stall(rules: PackRules) -> f32 {
+    let mut w = world();
+    w.load_pack_level(0, &levels(), rules);
+    w.bricks.truncate(1);
+    w.boss = None;
+    let angle = 2.5f32.to_radians();
+    let ball = &mut w.balls[0];
+    ball.stuck_offset = None;
+    ball.x = 960.0;
+    ball.y = 700.0;
+    ball.vx = -angle.sin();
+    ball.vy = -angle.cos();
+    ball.stall_timer = w.config.gameplay.ball_trap_nudge_sec;
+    w.update(TINY_DT, &mut Vec::new());
+    w.balls[0].vx.asin().to_degrees()
+}
+
+#[test]
+fn update_nudges_toward_the_vertical_with_sudden_death() {
+    let step = world().config.gameplay.ball_trap_nudge_deg;
+    for rules in [PackRules::CAMPAIGN, PackRules::non_campaign(true)] {
+        assert!((angle_after_stall(rules) - (step - 2.5)).abs() < 0.01);
+    }
+}
+
+#[test]
+fn update_nudges_away_from_the_vertical_without_sudden_death() {
+    let step = world().config.gameplay.ball_trap_nudge_deg;
+    let angle = angle_after_stall(PackRules::non_campaign(false));
+    assert!((angle + 2.5 + step).abs() < 0.01, "{angle}");
+}

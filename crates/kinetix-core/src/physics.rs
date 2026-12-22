@@ -33,6 +33,10 @@ const TRAIL_MAX_LEN: usize = 22;
 const LASER_WIDTH: f32 = 4.0;
 const LASER_HEIGHT: f32 = 22.0;
 const MIN_VERTICAL_RATIO: f32 = 0.25;
+/// Widest angle from the vertical, in degrees, that a trap nudge leaves a ball at.
+const NUDGE_MAX_ANGLE_DEG: f32 = 70.0;
+/// Steep angle from the vertical, in degrees, the nudge wraps back to past the widest one.
+const NUDGE_STEEP_ANGLE_DEG: f32 = 10.0;
 const SHIELD_Y_OFFSET: f32 = 32.0;
 const BOSS_WIDTH: f32 = 230.0;
 const BOSS_HEIGHT: f32 = 48.0;
@@ -324,12 +328,26 @@ impl Ball {
         }
     }
 
-    /// Turns the direction by `angle` radians toward the vertical (and past it when already
-    /// vertical), without changing the speed.
-    fn nudge(&mut self, angle: f32) {
-        let theta = self.vy.abs().atan2(self.vx.abs()) + angle;
+    /// Trap nudge of boards with sudden death: turns the direction by `step` radians toward the
+    /// vertical. Strikes already end a stuck board there, and the campaign is calibrated with it.
+    fn nudge_toward_vertical(&mut self, step: f32) {
+        let theta = self.vy.abs().atan2(self.vx.abs()) + step;
         self.vx = theta.cos() * 1f32.copysign(self.vx);
         self.vy = theta.sin().copysign(self.vy);
+        self.keep_min_vertical();
+    }
+
+    /// Trap nudge of boards without sudden death, where nothing else frees a ball that stays in
+    /// one column: turns the direction by `step` radians away from the vertical, wrapping back to a steep
+    /// angle past the widest one, so that repeated nudges keep visiting new columns. The speed
+    /// and the up, down, left or right of the travel do not change.
+    fn nudge_away_from_vertical(&mut self, step: f32) {
+        let mut angle = self.vx.abs().atan2(self.vy.abs()) + step;
+        if angle > NUDGE_MAX_ANGLE_DEG.to_radians() {
+            angle -= (NUDGE_MAX_ANGLE_DEG - NUDGE_STEEP_ANGLE_DEG).to_radians();
+        }
+        self.vx = angle.sin().copysign(self.vx);
+        self.vy = angle.cos().copysign(self.vy);
         self.keep_min_vertical();
     }
 }
@@ -1170,7 +1188,12 @@ impl GameWorld {
             ball.stall_timer += dt;
             if ball.stall_timer >= self.config.gameplay.ball_trap_nudge_sec {
                 ball.stall_timer = 0.0;
-                ball.nudge(self.config.gameplay.ball_trap_nudge_deg.to_radians());
+                let step = self.config.gameplay.ball_trap_nudge_deg.to_radians();
+                if self.sudden_death_enabled {
+                    ball.nudge_toward_vertical(step);
+                } else {
+                    ball.nudge_away_from_vertical(step);
+                }
             }
 
             if self.vortex_active {
