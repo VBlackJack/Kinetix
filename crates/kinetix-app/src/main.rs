@@ -148,6 +148,17 @@ struct SettingsContext<'a> {
     now_sec: f64,
 }
 
+fn save_choices(ctx: &mut SettingsContext) {
+    ctx.profile.save_choices(
+        ctx.save_tracker,
+        ctx.sfx,
+        ctx.world,
+        *ctx.theme_idx,
+        *ctx.lang == Language::Fr,
+        ctx.now_sec,
+    );
+}
+
 /// Performs the settings actions (language, renderer, sound, music). Returns false when
 /// `action` is not a settings action, so the caller handles it.
 fn apply_settings_action(action: MenuAction, ctx: &mut SettingsContext) -> bool {
@@ -155,25 +166,13 @@ fn apply_settings_action(action: MenuAction, ctx: &mut SettingsContext) -> bool 
         MenuAction::SetLanguage(language) => {
             *ctx.lang = language;
             set_document_lang(language == Language::Fr);
-            ctx.save_tracker.persist(
-                ctx.world,
-                *ctx.theme_idx,
-                language == Language::Fr,
-                ctx.now_sec,
-            );
+            save_choices(ctx);
         }
         MenuAction::CycleRenderer => {
             ctx.profile.cycle_renderer(ctx.theme_idx, ctx.theme_count);
+            save_choices(ctx);
         }
-        MenuAction::PersistRenderer => {
-            ctx.profile.save_prefs(ctx.sfx);
-            ctx.save_tracker.persist(
-                ctx.world,
-                *ctx.theme_idx,
-                *ctx.lang == Language::Fr,
-                ctx.now_sec,
-            );
-        }
+        MenuAction::PersistRenderer => save_choices(ctx),
         MenuAction::ToggleSfx => {
             ctx.sfx.muted = !ctx.sfx.muted;
             persist_audio_settings(ctx.sfx, *ctx.reduce_motion);
@@ -420,7 +419,14 @@ async fn main() {
         #[cfg(not(target_arch = "wasm32"))]
         if is_quit_requested() {
             set_native_cursor_grab(false);
-            save_tracker.persist(&world, theme_idx, lang == Language::Fr, now_sec);
+            profile.save_choices(
+                &mut save_tracker,
+                &sfx,
+                &world,
+                theme_idx,
+                lang == Language::Fr,
+                now_sec,
+            );
             break;
         }
         let today = daily::day_number(miniquad::date::now() as u64);
@@ -894,7 +900,14 @@ async fn main() {
                         #[cfg(not(target_arch = "wasm32"))]
                         MenuAction::QuitApp => {
                             set_native_cursor_grab(false);
-                            save_tracker.persist(&world, theme_idx, lang == Language::Fr, now_sec);
+                            profile.save_choices(
+                                &mut save_tracker,
+                                &sfx,
+                                &world,
+                                theme_idx,
+                                lang == Language::Fr,
+                                now_sec,
+                            );
                             break;
                         }
                         _ => {}
@@ -1055,7 +1068,14 @@ async fn main() {
                 } else if pause_menu_open {
                     // Resumed with P while a previewed renderer was still unsaved.
                     if menu.renderer_dirty() {
-                        save_tracker.persist(&world, theme_idx, lang == Language::Fr, now_sec);
+                        profile.save_choices(
+                            &mut save_tracker,
+                            &sfx,
+                            &world,
+                            theme_idx,
+                            lang == Language::Fr,
+                            now_sec,
+                        );
                     }
                     pause_menu_open = false;
                 }
@@ -1152,10 +1172,24 @@ async fn main() {
                                     enter_editor(&mut session, &mut world);
                                 }
                             }
-                            save_tracker.persist(&world, theme_idx, lang == Language::Fr, now_sec);
+                            profile.save_choices(
+                                &mut save_tracker,
+                                &sfx,
+                                &world,
+                                theme_idx,
+                                lang == Language::Fr,
+                                now_sec,
+                            );
                         }
                         SessionStatus::GameOver => {
-                            save_tracker.persist(&world, theme_idx, lang == Language::Fr, now_sec);
+                            profile.save_choices(
+                                &mut save_tracker,
+                                &sfx,
+                                &world,
+                                theme_idx,
+                                lang == Language::Fr,
+                                now_sec,
+                            );
                             match restart_current(
                                 &session,
                                 &mut world,
@@ -1203,7 +1237,14 @@ async fn main() {
                 }
                 sync_progress(&mut progress_guard, &dev_state, &mut world, session.source);
                 if prev_status == SessionStatus::Playing && world.status != SessionStatus::Playing {
-                    save_tracker.persist(&world, theme_idx, lang == Language::Fr, now_sec);
+                    profile.save_choices(
+                        &mut save_tracker,
+                        &sfx,
+                        &world,
+                        theme_idx,
+                        lang == Language::Fr,
+                        now_sec,
+                    );
                 }
             }
         }

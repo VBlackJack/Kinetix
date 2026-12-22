@@ -23,7 +23,7 @@ use crate::effects::Effects;
 use crate::persist_audio_settings;
 use crate::render::hud::{CardMedals, ResultCard};
 use crate::render::{fit_ui_size, rgba, text_width, txt_centered, MALUS_COLOR};
-use crate::session::Session;
+use crate::session::{SaveTracker, Session};
 use crate::tuning::*;
 use crate::vfx::draw_rounded_rect;
 use kinetix_app::achievements::{self, Achievement};
@@ -115,6 +115,21 @@ impl Profile {
             let saved = self.prefs.save();
             self.note_save(saved);
         }
+    }
+
+    /// Saves what the older settings and the newer document keep of the player's choices. The
+    /// renderer is split between the two (forced theme, Auto flag): they are written together.
+    pub(crate) fn save_choices(
+        &mut self,
+        tracker: &mut SaveTracker,
+        sfx: &SoundBank,
+        world: &GameWorld,
+        theme_idx: usize,
+        lang_fr: bool,
+        now_sec: f64,
+    ) {
+        tracker.persist(world, theme_idx, lang_fr, now_sec);
+        self.save_prefs(sfx);
     }
 
     /// Moves to the next renderer choice: Auto, then every theme.
@@ -320,5 +335,26 @@ fn card_from(report: &BoardReport) -> ResultCard {
         new_time_record: report.new_time_record,
         new_score_record: report.new_score_record,
         streak: report.streak,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn every_save_of_the_choices_also_saves_the_renderer_mode() {
+        for (name, source) in [
+            ("main.rs", include_str!("main.rs")),
+            ("hotkeys.rs", include_str!("hotkeys.rs")),
+        ] {
+            assert!(
+                !source.contains(".persist("),
+                "{name} bypasses save_choices"
+            );
+            // A new choice is saved at once: a closed tab runs no more code.
+            for (at, _) in source.match_indices(".cycle_renderer(") {
+                let after: String = source[at..].chars().take(400).collect();
+                assert!(after.contains("save_choices("), "{name}: choice not saved");
+            }
+        }
     }
 }
