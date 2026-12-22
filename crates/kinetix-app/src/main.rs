@@ -75,14 +75,15 @@ use render::{
 use resume::{mask_restart_confirm, resume_mask_for, MenuPlay};
 use session::{
     advance_after_victory, apply_session_pause_action, delete_library_level, enter_editor,
-    level_label, restart_current, start_editor_test, start_library_level, start_run_from_title,
-    start_satisfaction, sync_progress, victory_continues, victory_outcome, LibraryOutcome,
-    PauseOutcome, RestartOutcome, SaveTracker, Session, VictoryOutcome,
+    level_label, live_campaign_sector, restart_current, resume_live_run, start_editor_test,
+    start_library_level, start_run_from_title, start_satisfaction, sync_progress,
+    victory_continues, victory_outcome, LibraryOutcome, PauseOutcome, RestartOutcome, SaveTracker,
+    Session, VictoryOutcome,
 };
 use title::{
-    add_menu_details, build_menu_model, build_worlds, continue_sector, is_sector_unlocked,
-    open_menu_page, pointer_frame, read_menu_input, MenuDetails, MenuModelCache, MenuModelKey,
-    MenuModelSource, WheelPager,
+    add_menu_details, build_menu_model, build_worlds, continue_info, continue_sector,
+    is_sector_unlocked, open_menu_page, pointer_frame, read_menu_input, MenuDetails,
+    MenuModelCache, MenuModelKey, MenuModelSource, WheelPager,
 };
 use tuning::*;
 use vfx::{additive_material, nebula_material, Starfield, WarpGrid};
@@ -367,6 +368,8 @@ async fn main() {
     let mut menu_model = MenuModelCache::new();
     // Sector started last from the menu, focused first when its world is opened again.
     let mut last_started_sector: Option<usize> = None;
+    // True once a campaign run was played, so that Continue may take it up again.
+    let mut campaign_run_started = false;
     // Arena position of the pointer over the menu (title or pause), for the resume mask.
     let mut menu_pointer: Option<(f32, f32)> = None;
     // True while the menu shows the pause page for the current pause.
@@ -600,6 +603,22 @@ async fn main() {
                 model
             });
             let model = menu_model.current_mut();
+            let live = live_campaign_sector(
+                campaign_run_started,
+                session.source,
+                &world,
+                level_pack.levels.len(),
+            );
+            let target = live.unwrap_or_else(|| {
+                continue_sector(world.max_unlocked_level, level_pack.levels.len())
+            });
+            model.continue_target = continue_info(
+                i18n,
+                &level_pack.levels,
+                target,
+                live.is_some(),
+                world.max_unlocked_level == 0,
+            );
             model.canvas = menu_canvas;
             model.touch = touch_mode;
             model.reduce_motion = reduce_motion;
@@ -634,13 +653,30 @@ async fn main() {
                     dev_esc_consumed,
                 );
                 menu_pointer = input.pointer;
-                let action = match menu.update(&input, menu_model.current()) {
-                    MenuAction::Continue => MenuAction::StartSector(continue_sector(
-                        world.max_unlocked_level,
+                let mut action = menu.update(&input, menu_model.current());
+                if action == MenuAction::Continue {
+                    let live = live_campaign_sector(
+                        campaign_run_started,
+                        session.source,
+                        &world,
                         level_pack.levels.len(),
-                    )),
-                    other => other,
-                };
+                    );
+                    if let Some(sector) = live {
+                        resume_live_run(&mut world);
+                        last_started_sector = Some(sector);
+                        menu.open_home(arena_pointer);
+                        screen = AppScreen::InGame;
+                        // The paddle waits for the pointer to move, as after Tab.
+                        touch_override_active = true;
+                        grab_state.grab_session_live = true;
+                        action = MenuAction::None;
+                    } else {
+                        action = MenuAction::StartSector(continue_sector(
+                            world.max_unlocked_level,
+                            level_pack.levels.len(),
+                        ));
+                    }
+                }
                 if action == MenuAction::ToggleReduceMotion && !reduce_motion {
                     effects.clear_motion();
                 }
@@ -1026,6 +1062,8 @@ async fn main() {
             }
         }
 
+        campaign_run_started |=
+            screen == AppScreen::InGame && session.source == PlaySource::Campaign;
         profile.observe(&world, &session, &dev_state);
         profile.warn(&mut effects, i18n);
         sync_progress(&mut progress_guard, &dev_state, &mut world, session.source);

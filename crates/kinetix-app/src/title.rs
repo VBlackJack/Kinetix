@@ -218,6 +218,32 @@ pub(crate) fn continue_sector(max_unlocked: usize, level_count: usize) -> usize 
     max_unlocked.min(level_count.saturating_sub(1))
 }
 
+/// Name of a sector without the boss marker of the level pack.
+pub(crate) fn short_name(level: &LevelDef) -> String {
+    let name = level.name.as_str();
+    let end = name.find(BOSS_MARKER_OPEN).filter(|_| level.boss);
+    name[..end.unwrap_or(name.len())].to_owned()
+}
+
+/// What the primary Home button says it will open: sector `target`, taken up again when
+/// `resumes_live_run` is set.
+pub(crate) fn continue_info(
+    i18n: &I18nCatalog,
+    levels: &[LevelDef],
+    target: usize,
+    resumes_live_run: bool,
+    fresh: bool,
+) -> Option<ContinueInfo> {
+    levels.get(target).map(|level| ContinueInfo {
+        label: i18n
+            .t("menu.home.continue_line")
+            .replace("{number}", &level.id.to_string())
+            .replace("{name}", &short_name(level)),
+        resumes_live_run,
+        fresh,
+    })
+}
+
 /// Adds the continue target, the medals and the best times to a model made by
 /// `build_menu_model`.
 pub(crate) fn add_menu_details(model: &mut MenuModel, details: &MenuDetails) {
@@ -230,19 +256,7 @@ pub(crate) fn add_menu_details(model: &mut MenuModel, details: &MenuDetails) {
         records,
     } = details;
     let target = continue_sector(max_unlocked, levels.len());
-    let short_name = |level: &LevelDef| {
-        let name = level.name.as_str();
-        let end = name.find(BOSS_MARKER_OPEN).filter(|_| level.boss);
-        name[..end.unwrap_or(name.len())].to_owned()
-    };
-    model.continue_target = levels.get(target).map(|level| ContinueInfo {
-        label: i18n
-            .t("menu.home.continue_line")
-            .replace("{number}", &level.id.to_string())
-            .replace("{name}", &short_name(level)),
-        resumes_live_run: false,
-        fresh: max_unlocked == 0,
-    });
+    model.continue_target = continue_info(i18n, levels, target, false, max_unlocked == 0);
     let mut progress = ProgressCard::default();
     for (index, level) in levels.iter().enumerate() {
         let medals = records.medals(index, max_unlocked);

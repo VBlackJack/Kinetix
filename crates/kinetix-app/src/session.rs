@@ -109,6 +109,30 @@ pub(crate) fn start_run_from_title(
     dev.level_loaded_normally();
 }
 
+/// The campaign sector of a run that can be taken up again: one that was started, is still the
+/// board in play and is either going on (playing or paused) or won with another sector to follow.
+pub(crate) fn live_campaign_sector(
+    run_started: bool,
+    source: PlaySource,
+    world: &GameWorld,
+    campaign_len: usize,
+) -> Option<usize> {
+    let going_on = match world.status {
+        SessionStatus::Playing | SessionStatus::Paused => true,
+        SessionStatus::Victory => victory_continues(source, world, campaign_len, 0),
+        SessionStatus::GameOver => false,
+    };
+    (run_started && source == PlaySource::Campaign && world.is_campaign_board() && going_on)
+        .then_some(world.current_level_idx)
+}
+
+/// Takes a live run up again from the title: a paused one plays, anything else is left as it is.
+pub(crate) fn resume_live_run(world: &mut GameWorld) {
+    if world.status == SessionStatus::Paused {
+        world.status = SessionStatus::Playing;
+    }
+}
+
 /// Restarts the current sector (R key or game-over restart). It never clears a taint.
 pub(crate) fn restart_level(
     world: &mut GameWorld,
@@ -1799,5 +1823,41 @@ mod tests {
         assert_eq!(outcome.toast_key(), Some("storage.toast.save_failed"));
         assert!(library.entries.is_empty());
         assert_eq!(library.next_id, Library::default().next_id);
+    }
+
+    #[test]
+    fn only_a_started_campaign_run_that_goes_on_can_be_taken_up_again() {
+        let config: kinetix_core::config::GameConfig =
+            serde_json::from_str(include_str!("../../../assets/config/game_config.json"))
+                .expect("config");
+        let pack: kinetix_core::config::LevelPack =
+            serde_json::from_str(include_str!("../../../assets/config/levels.json"))
+                .expect("levels");
+        let len = pack.levels.len();
+        let mut world = GameWorld::new(config, &pack.levels);
+        world.load_pack_level(3, &pack.levels, PlaySource::Campaign.pack_rules());
+        let live = |started, world: &GameWorld| {
+            live_campaign_sector(started, PlaySource::Campaign, world, len)
+        };
+        assert_eq!(live(false, &world), None, "nothing was started yet");
+        assert_eq!(live(true, &world), Some(3));
+        world.status = SessionStatus::Paused;
+        assert_eq!(live(true, &world), Some(3));
+        assert_eq!(
+            live_campaign_sector(true, PlaySource::Satisfaction, &world, len),
+            None
+        );
+        world.score = 1234;
+        world.lives = 2;
+        resume_live_run(&mut world);
+        assert_eq!(world.status, SessionStatus::Playing);
+        assert_eq!((world.score, world.lives), (1234, 2), "resumed as it is");
+        world.status = SessionStatus::Victory;
+        assert_eq!(live(true, &world), Some(3));
+        world.status = SessionStatus::GameOver;
+        assert_eq!(live(true, &world), None);
+        world.load_pack_level(len - 1, &pack.levels, PlaySource::Campaign.pack_rules());
+        world.status = SessionStatus::Victory;
+        assert_eq!(live(true, &world), None, "the campaign is over");
     }
 }
