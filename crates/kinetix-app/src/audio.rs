@@ -14,6 +14,7 @@
  * limitations under the License.
  */
 
+use kinetix_app::menu::VOLUME_MAX;
 #[cfg(target_arch = "wasm32")]
 use kinetix_app::shared_level::{MAX_FRAGMENT_LEN, MAX_IMPORT_LEN};
 use kinetix_core::level_code::LevelCodeError;
@@ -25,6 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 extern "C" {
     fn kinetix_synth_sfx(kind: u32, param: u32);
     fn kinetix_set_music(enabled: u32, intensity: u32);
+    fn kinetix_set_volumes(sfx_percent: u32, music_percent: u32);
     fn kinetix_share_level(
         code_ptr: *const u8,
         code_len: u32,
@@ -70,8 +72,13 @@ extern "C" {
 }
 
 pub struct SoundBank {
+    /// Sound effects off; the volume is kept for when they come back.
     pub muted: bool,
     pub music_enabled: bool,
+    /// Last audible level of the sound effects, in percent.
+    pub sfx_volume: u8,
+    /// Last audible level of the music, in percent.
+    pub music_volume: u8,
 }
 
 impl SoundBank {
@@ -79,6 +86,16 @@ impl SoundBank {
         Self {
             muted: false,
             music_enabled: true,
+            sfx_volume: VOLUME_MAX,
+            music_volume: VOLUME_MAX,
+        }
+    }
+
+    /// Hands the volume levels to the synthesiser (web; native builds have no sound).
+    pub fn apply_volumes(&self) {
+        #[cfg(target_arch = "wasm32")]
+        unsafe {
+            kinetix_set_volumes(u32::from(self.sfx_volume), u32::from(self.music_volume));
         }
     }
 
@@ -94,7 +111,7 @@ impl SoundBank {
 
     #[allow(unused_variables)]
     pub fn update_music(&self, boss_active: bool, combo: u32, in_menu: bool) {
-        let enabled = u32::from(self.music_enabled && !self.muted);
+        let enabled = u32::from(self.music_enabled);
         let intensity = if in_menu {
             0
         } else if boss_active {

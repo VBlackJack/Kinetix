@@ -47,7 +47,7 @@ use kinetix_app::library::{
     load_library, read_stored_library, reload_library_if_unloaded, save_library,
 };
 use kinetix_app::menu::{
-    draw_menu, FocusAnim, Menu, MenuAction, MenuBackdrop, MenuCanvas, MenuFrame, VOLUME_MAX,
+    draw_menu, FocusAnim, Menu, MenuAction, MenuBackdrop, MenuCanvas, MenuFrame,
 };
 use kinetix_app::persistence::{load_progress, load_settings, save_settings, Settings};
 use kinetix_app::play_source::PlaySource;
@@ -69,7 +69,8 @@ use render::hud::{
     draw_dev_panel, draw_hud, draw_touch_hud, HudContext, HudState, InputKind, TouchScreen,
 };
 use render::touch::{draw_touch_overlay, TouchOverlayContext};
-use render::world::{worlds as world_looks, BossShape};
+use render::trail::TrailLook;
+use render::world::{theme_for, worlds as world_looks, BossShape};
 use render::{
     arena_viewport_for_screen, backdrop_camera_target, backdrop_rect_for_layout,
     current_arena_pointer, in_game_letterbox, prewarm_font, screen_to_arena, LETTERBOX_COLOR,
@@ -85,8 +86,8 @@ use session::{
 use title::{
     add_menu_details, build_menu_model, build_worlds, continue_info, continue_sector,
     daily_share_text, daily_view, is_sector_unlocked, open_menu_page, pointer_frame,
-    read_menu_input, shareable_day, shared_name, MenuDetails, MenuModelCache, MenuModelKey,
-    MenuModelSource, WheelPager,
+    read_menu_input, shareable_day, shared_name, trail_info, MenuDetails, MenuModelCache,
+    MenuModelKey, MenuModelSource, WheelPager,
 };
 use tuning::*;
 use vfx::{additive_material, nebula_material, Starfield, WarpGrid};
@@ -141,8 +142,7 @@ struct SettingsContext<'a> {
     theme_count: usize,
     sfx: &'a mut SoundBank,
     reduce_motion: &'a mut bool,
-    /// Effects and music volume in percent.
-    volumes: &'a mut [u8; 2],
+    profile: &'a mut Profile,
     save_tracker: &'a mut SaveTracker,
     world: &'a GameWorld,
     now_sec: f64,
@@ -163,9 +163,10 @@ fn apply_settings_action(action: MenuAction, ctx: &mut SettingsContext) -> bool 
             );
         }
         MenuAction::CycleRenderer => {
-            *ctx.theme_idx = (*ctx.theme_idx + 1) % ctx.theme_count;
+            ctx.profile.cycle_renderer(ctx.theme_idx, ctx.theme_count);
         }
         MenuAction::PersistRenderer => {
+            ctx.profile.save_prefs(ctx.sfx);
             ctx.save_tracker.persist(
                 ctx.world,
                 *ctx.theme_idx,
@@ -181,15 +182,24 @@ fn apply_settings_action(action: MenuAction, ctx: &mut SettingsContext) -> bool 
             ctx.sfx.music_enabled = !ctx.sfx.music_enabled;
             persist_audio_settings(ctx.sfx, *ctx.reduce_motion);
         }
+        // Zero is muted: the level stays, for the mute keys to come back to it.
         MenuAction::SetSfxVolume(volume) => {
-            ctx.volumes[0] = volume;
+            if volume > 0 {
+                ctx.sfx.sfx_volume = volume;
+            }
             ctx.sfx.muted = volume == 0;
+            ctx.sfx.apply_volumes();
             persist_audio_settings(ctx.sfx, *ctx.reduce_motion);
+            ctx.profile.save_prefs(ctx.sfx);
         }
         MenuAction::SetMusicVolume(volume) => {
-            ctx.volumes[1] = volume;
+            if volume > 0 {
+                ctx.sfx.music_volume = volume;
+            }
             ctx.sfx.music_enabled = volume > 0;
+            ctx.sfx.apply_volumes();
             persist_audio_settings(ctx.sfx, *ctx.reduce_motion);
+            ctx.profile.save_prefs(ctx.sfx);
         }
         MenuAction::ToggleReduceMotion => {
             *ctx.reduce_motion = !*ctx.reduce_motion;
@@ -202,10 +212,10 @@ fn apply_settings_action(action: MenuAction, ctx: &mut SettingsContext) -> bool 
 
 /// Volume shown for a channel: silent when switched off, else the last level chosen.
 fn shown_volume(on: bool, volume: u8) -> u8 {
-    match (on, volume) {
-        (false, _) => 0,
-        (true, 0) => VOLUME_MAX,
-        (true, volume) => volume,
+    if on {
+        volume
+    } else {
+        0
     }
 }
 
@@ -340,6 +350,7 @@ async fn main() {
     sfx.update_music(false, 0, true);
     let mut lang = if saved_fr { Language::Fr } else { Language::En };
     set_document_lang(lang == Language::Fr);
+    let mut profile = Profile::load(&mut sfx, saved_theme, saved_settings.reduce_motion);
     let mut theme_idx: usize = saved_theme % theme_reg.themes.len();
     let mut world = GameWorld::new(config.clone(), &level_pack.levels);
     let seed = (miniquad::date::now() * MS_PER_SEC) as u64;
@@ -366,8 +377,6 @@ async fn main() {
     let mut menu = Menu::new();
     let mut menu_anim = FocusAnim::default();
     let mut menu_canvas = MenuCanvas::default();
-    let mut volumes = [VOLUME_MAX; 2];
-    let mut profile = Profile::load();
     let mut menu_model = MenuModelCache::new();
     // Sector started last from the menu, focused first when its world is opened again.
     let mut last_started_sector: Option<usize> = None;
@@ -422,7 +431,19 @@ async fn main() {
             Language::En => &catalog_en,
             Language::Fr => &catalog_fr,
         };
-        let theme = &theme_reg.themes[theme_idx % theme_reg.themes.len()];
+        // In Auto, campaign and daily boards are drawn with the renderer of their world.
+        let follows_world = profile.auto_renderer
+            && screen != AppScreen::TitleMenu
+            && matches!(
+                session.source,
+                PlaySource::Campaign | PlaySource::Daily { .. }
+            );
+        let sector_world = level_pack
+            .levels
+            .get(world.current_level_idx)
+            .map_or(0, |level| level.world);
+        let forced = (!follows_world).then_some(theme_idx);
+        let theme = &theme_reg.themes[theme_for(sector_world, forced) % theme_reg.themes.len()];
         // Where the mouse is, in the coordinates of the menu.
         let arena_pointer = if menu_canvas.is_desktop() {
             current_arena_pointer(world.config.arena.width, world.config.arena.height)
@@ -446,6 +467,7 @@ async fn main() {
             levels: &level_pack.levels,
             theme_idx: &mut theme_idx,
             theme_count: theme_reg.themes.len(),
+            profile: &mut profile,
             lang: &mut lang,
             i18n,
             menu: &mut menu,
@@ -615,7 +637,9 @@ async fn main() {
                     quit_supported: cfg!(not(target_arch = "wasm32")),
                     editor_available: !touch_mode,
                     language: lang,
-                    renderer_name: i18n.t(&theme.name_key).to_owned(),
+                    renderer_name: i18n
+                        .t(&theme_reg.themes[theme_idx % theme_reg.themes.len()].name_key)
+                        .to_owned(),
                     sfx_on: !sfx.muted,
                     music_on: sfx.music_enabled,
                     high_score: shown_high_score,
@@ -660,8 +684,16 @@ async fn main() {
             model.canvas = menu_canvas;
             model.touch = touch_mode;
             model.reduce_motion = reduce_motion;
-            model.sfx_volume = Some(shown_volume(!sfx.muted, volumes[0]));
-            model.music_volume = Some(shown_volume(sfx.music_enabled, volumes[1]));
+            model.sfx_volume = Some(shown_volume(!sfx.muted, sfx.sfx_volume));
+            model.music_volume = Some(shown_volume(sfx.music_enabled, sfx.music_volume));
+            model.renderer_auto = profile.auto_renderer;
+            let medals = profile.medal_total(level_pack.levels.len(), world.max_unlocked_level);
+            model.trail = Some(trail_info(
+                i18n,
+                &profile.trails,
+                medals,
+                &profile.trail(medals).name_key,
+            ));
         }
         if screen != AppScreen::InGame {
             pause_menu_open = false;
@@ -726,7 +758,7 @@ async fn main() {
                         theme_count: theme_reg.themes.len(),
                         sfx: &mut sfx,
                         reduce_motion: &mut reduce_motion,
-                        volumes: &mut volumes,
+                        profile: &mut profile,
                         save_tracker: &mut save_tracker,
                         world: &world,
                         now_sec,
@@ -782,6 +814,11 @@ async fn main() {
                                 Err(_) => LibraryOutcome::Missing,
                             };
                             effects.push_library_toast(i18n, theme, &outcome);
+                        }
+                        MenuAction::CycleTrail => {
+                            let medals = profile
+                                .medal_total(level_pack.levels.len(), world.max_unlocked_level);
+                            profile.cycle_trail(medals);
                         }
                         MenuAction::PlayShared => {
                             if let Some(offer) = &shared_offer {
@@ -960,7 +997,7 @@ async fn main() {
                             theme_count: theme_reg.themes.len(),
                             sfx: &mut sfx,
                             reduce_motion: &mut reduce_motion,
-                            volumes: &mut volumes,
+                            profile: &mut profile,
                             save_tracker: &mut save_tracker,
                             world: &world,
                             now_sec,
@@ -1169,7 +1206,7 @@ async fn main() {
         }
         campaign_run_started |=
             screen == AppScreen::InGame && session.source == PlaySource::Campaign;
-        profile.observe(&world, &session, &dev_state);
+        profile.observe(&world, &session, &dev_state, level_pack.levels.len(), i18n);
         profile.warn(&mut effects, i18n);
         sync_progress(&mut progress_guard, &dev_state, &mut world, session.source);
         // A new high score is persisted without waiting for pause / game over, throttled.
@@ -1369,7 +1406,17 @@ async fn main() {
         draw_paddle_and_lasers(&world, theme, time);
 
         gl_use_material(&add_mat);
-        draw_balls(&world, theme, effects.chromatic_pulse());
+        let medals = profile.medal_total(level_pack.levels.len(), world.max_unlocked_level);
+        draw_balls(
+            &world,
+            theme,
+            effects.chromatic_pulse(),
+            &TrailLook {
+                def: profile.trail(medals),
+                time,
+                still: reduce_motion,
+            },
+        );
         effects.draw_additive(theme);
         gl_use_default_material();
 
@@ -1469,6 +1516,9 @@ async fn main() {
                 });
             }
         }
+
+        set_default_camera();
+        profile.draw_announcements(raw_dt, &ui_font, theme);
 
         next_frame().await
     }

@@ -353,6 +353,9 @@
     "nova": "NOVA",
     "prism": "PRISM"
   },
+  "announce": {
+    "trail": "NEW TRAIL: {name}"
+  },
   "share": {
     "copy_button": "COPY",
     "button": "SHARE",

@@ -19,6 +19,7 @@
 use crate::tuning::*;
 use kinetix_app::daily::{self, DailyState};
 use kinetix_app::library::{Library, MAX_LIBRARY_LEVELS};
+use kinetix_app::menu::TrailInfo;
 use kinetix_app::menu::{
     ContinueInfo, DailyInfo, LibraryEntry as MenuLibraryEntry, LibraryId, Menu, MenuInput,
     MenuModel, NextTrail, PageId, ProgressCard, SectorExtra, SectorRow, WorldExtra, WorldRow,
@@ -243,6 +244,19 @@ pub(crate) fn continue_info(
         resumes_live_run,
         fresh,
     })
+}
+
+/// The trail option of the settings.
+pub(crate) fn trail_info(
+    i18n: &I18nCatalog,
+    catalog: &TrailCatalog,
+    total: u32,
+    current: &str,
+) -> TrailInfo {
+    TrailInfo {
+        name: i18n.t(current).to_owned(),
+        has_other: catalog.unlocked(total).len() > 1,
+    }
 }
 
 /// Name shown on the page offering a received level.

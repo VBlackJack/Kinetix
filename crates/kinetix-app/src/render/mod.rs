@@ -21,6 +21,7 @@ pub(crate) mod backdrop;
 pub(crate) mod boss;
 pub(crate) mod hud;
 pub(crate) mod touch;
+pub(crate) mod trail;
 pub(crate) mod world;
 
 use crate::tuning::*;

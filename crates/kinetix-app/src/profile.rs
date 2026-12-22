@@ -17,22 +17,38 @@
 //! The player's profile while the game runs: stored results, what the end screen says about the
 //! board and the single warning owed when a save fails.
 
+use crate::audio::SoundBank;
 use crate::dev::DevState;
 use crate::effects::Effects;
+use crate::persist_audio_settings;
 use crate::render::hud::{CardMedals, ResultCard};
-use crate::render::MALUS_COLOR;
+use crate::render::{fit_ui_size, rgba, text_width, txt_centered, MALUS_COLOR};
 use crate::session::Session;
+use crate::tuning::*;
+use crate::vfx::draw_rounded_rect;
+use kinetix_app::announce::Announcements;
 use kinetix_app::daily::DailyState;
+use kinetix_app::prefs::{next_renderer, volume_or_max, Prefs};
 use kinetix_app::records::Records;
 use kinetix_app::run_record::{ledger, report_board, BoardEnd, BoardReport, BoardTracker, Ledger};
 use kinetix_app::storage::SaveError;
+use kinetix_app::trails::{TrailCatalog, TrailDef, TrailSelection};
+use kinetix_core::config::ThemeDef;
 use kinetix_core::i18n::I18nCatalog;
 use kinetix_core::physics::GameWorld;
+use macroquad::prelude::*;
 
 /// Stored results and what is derived from them for the current board.
 pub(crate) struct Profile {
     pub(crate) records: Records,
     pub(crate) daily: DailyState,
+    pub(crate) trails: TrailCatalog,
+    trail: TrailSelection,
+    prefs: Prefs,
+    /// The renderer follows the world of the sector.
+    pub(crate) auto_renderer: bool,
+    /// Messages about what was just unlocked.
+    pub(crate) announcements: Announcements,
     pub(crate) tracker: BoardTracker,
     card: ResultCard,
     /// Something the menu shows from the profile changed.
@@ -44,17 +60,142 @@ pub(crate) struct Profile {
 }
 
 impl Profile {
-    /// Loads the stored results once, at start-up. An unreadable or newer document starts empty
+    /// Loads the stored results once, at start-up, and applies the stored choices to `sfx`.
+    /// `saved_theme` is the renderer saved by the older settings.
+    /// An unreadable or newer document starts empty
     /// in memory; storage refuses to overwrite it.
-    pub(crate) fn load() -> Self {
+    pub(crate) fn load(sfx: &mut SoundBank, saved_theme: usize, reduce_motion: bool) -> Self {
+        let mut prefs = Prefs::load().unwrap_or_default();
+        let first_run = prefs.auto_renderer.is_none();
+        let auto_renderer = prefs.auto_or_migrated(saved_theme);
+        sfx.sfx_volume = volume_or_max(prefs.sfx_volume);
+        sfx.music_volume = volume_or_max(prefs.music_volume);
+        // Muted effects used to silence the music as well. The two are separate now: a player
+        // who had the sound off keeps hearing nothing.
+        if first_run && sfx.muted && sfx.music_enabled {
+            sfx.music_enabled = false;
+            persist_audio_settings(sfx, reduce_motion);
+        }
+        let mut save_failed = false;
+        if first_run {
+            prefs = Prefs {
+                auto_renderer: Some(auto_renderer),
+                sfx_volume: Some(sfx.sfx_volume),
+                music_volume: Some(sfx.music_volume),
+            };
+            save_failed = prefs.save().is_err();
+        }
+        sfx.apply_volumes();
         Self {
+            trails: TrailCatalog::builtin(),
+            trail: TrailSelection::load().unwrap_or_default(),
+            prefs,
+            auto_renderer,
+            announcements: Announcements::default(),
             records: Records::load().unwrap_or_default(),
             daily: DailyState::load().unwrap_or_default(),
             tracker: BoardTracker::default(),
             card: ResultCard::default(),
             menu_changed: false,
-            save_failed: false,
+            save_failed,
             warned: false,
+        }
+    }
+
+    /// Saves the renderer mode and the volume levels.
+    pub(crate) fn save_prefs(&mut self, sfx: &SoundBank) {
+        let chosen = Prefs {
+            auto_renderer: Some(self.auto_renderer),
+            sfx_volume: Some(sfx.sfx_volume),
+            music_volume: Some(sfx.music_volume),
+        };
+        if chosen != self.prefs {
+            self.prefs = chosen;
+            let saved = self.prefs.save();
+            self.note_save(saved);
+        }
+    }
+
+    /// Moves to the next renderer choice: Auto, then every theme.
+    pub(crate) fn cycle_renderer(&mut self, forced: &mut usize, theme_count: usize) {
+        (self.auto_renderer, *forced) = next_renderer(self.auto_renderer, *forced, theme_count);
+        self.menu_changed = true;
+    }
+
+    /// Medals won over the whole campaign.
+    pub(crate) fn medal_total(&self, sectors: usize, unlocked: usize) -> u32 {
+        self.records.totals(0..sectors, unlocked).won
+    }
+
+    /// The trail to draw with `total` medals.
+    pub(crate) fn trail(&self, total: u32) -> &TrailDef {
+        self.trails.resolve(&self.trail, total)
+    }
+
+    /// Selects the next unlocked trail.
+    pub(crate) fn cycle_trail(&mut self, total: u32) {
+        let unlocked = self.trails.unlocked(total);
+        let current = self.trail(total).id.clone();
+        let at = unlocked.iter().position(|t| t.id == current).unwrap_or(0);
+        self.trail.id = unlocked
+            .get((at + 1) % unlocked.len().max(1))
+            .map(|t| t.id.clone());
+        let saved = self.trail.save();
+        self.note_save(saved);
+        self.menu_changed = true;
+    }
+
+    /// Announces the trails that `after` medals unlock and `before` did not.
+    fn announce_trails(&mut self, i18n: &I18nCatalog, before: u32, after: u32) {
+        let had = self.trails.unlocked(before).len();
+        for trail in self.trails.unlocked(after).iter().skip(had) {
+            let text = i18n
+                .t("announce.trail")
+                .replace("{name}", i18n.t(&trail.name_key));
+            self.announcements.push(text);
+        }
+    }
+
+    /// Draws the announcements at the top of the window, above everything else.
+    pub(crate) fn draw_announcements(&mut self, dt: f32, font: &Font, theme: &ThemeDef) {
+        self.announcements
+            .update(dt, ANNOUNCE_MAX_SHOWN, ANNOUNCE_LIFE_SEC);
+        let width = screen_width();
+        let base = if width < ANNOUNCE_SMALL_BELOW_W {
+            ANNOUNCE_SMALL_FONT_SIZE
+        } else {
+            ANNOUNCE_FONT_SIZE
+        };
+        let mut y = screen_height() * ANNOUNCE_TOP_SHARE;
+        for (text, left) in self.announcements.visible() {
+            let size = fit_ui_size(
+                font,
+                text,
+                base,
+                TOUCH_TEXT_MIN_SIZE,
+                width - 4.0 * ANNOUNCE_PAD_X,
+            );
+            let w = text_width(font, text, size) + 2.0 * ANNOUNCE_PAD_X;
+            let h = f32::from(size) * 1.8;
+            let alpha = (left / ANNOUNCE_FADE_SEC).min(1.0);
+            let fade = |mut c: Color| {
+                c.a *= alpha;
+                c
+            };
+            let x = (width - w) * 0.5;
+            let edge = fade(rgba(theme.text_accent));
+            draw_rounded_rect(x, y, w, h, h * 0.25, edge);
+            draw_rounded_rect(
+                x + 2.0,
+                y + 2.0,
+                w - 4.0,
+                h - 4.0,
+                h * 0.25,
+                fade(rgba(TOAST_BG_COLOR)),
+            );
+            let baseline = y + h * 0.5 + f32::from(size) * 0.35;
+            txt_centered(font, text, width * 0.5, baseline, size, edge);
+            y += h + ANNOUNCE_GAP;
         }
     }
 
@@ -69,7 +210,14 @@ impl Profile {
     }
 
     /// Call once per frame after the game logic: registers a board that just ended.
-    pub(crate) fn observe(&mut self, world: &GameWorld, session: &Session, dev: &DevState) {
+    pub(crate) fn observe(
+        &mut self,
+        world: &GameWorld,
+        session: &Session,
+        dev: &DevState,
+        sectors: usize,
+        i18n: &I18nCatalog,
+    ) {
         let Some(end) = self.tracker.observe(world.status) else {
             return;
         };
@@ -81,6 +229,7 @@ impl Profile {
         );
         let run = self.tracker.run_result(world);
         let unlocked = self.tracker.unlocked_before();
+        let medals_before = self.medal_total(sectors, unlocked);
         let report = report_board(
             end,
             ledger,
@@ -102,6 +251,10 @@ impl Profile {
                 }
                 Ledger::None => {}
             }
+        }
+        let medals_after = self.medal_total(sectors, world.max_unlocked_level.max(unlocked));
+        if matches!(ledger, Ledger::Campaign(_)) {
+            self.announce_trails(i18n, medals_before, medals_after);
         }
         self.menu_changed = true;
     }
