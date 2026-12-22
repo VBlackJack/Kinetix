@@ -4,47 +4,52 @@ All notable changes to this project are documented in this file. The format foll
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
 [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-22
 
 ### Added
 - Redesigned menus and in-game display for computer, tablet and phone, in portrait and landscape.
 - A look for each world: painted backdrop, renderer and boss drawing. The `Auto` renderer picks them; `F1` or the options page still forces one renderer everywhere.
 - One boss behaviour per world, with its own movement and attacks.
-- Best time, best score and three medals per sector (cleared, flawless, fast), shown on the result card and on the sector pages.
+- Best time, best score and three medals per sector (cleared, flawless, fast). The sector pages show the medals and the best time; the result card also announces a new best score.
 - `Continue` button on the home page.
-- Daily board: the same sector and the same capsule draw for everybody, with a streak and a result to share.
+- Daily board: the same sector and the same starting seed for everybody (the drops still depend on the order the bricks are broken in), with a streak and a result to share.
+- Touch controls: slide to move the paddle, with buttons to launch, use the vortex and pause.
 - Share links for levels: opening one offers to play or save the level.
-- Eight ball trails unlocked by medals, and six achievements.
+- Eight ball trails, seven of them unlocked by medals, and six achievements.
 - Volume settings for the effects and the music, and a reduced motion setting.
 - Link preview image and home screen icons on the web.
-- Loading bar on the web page, and a readable error screen with a retry button when the game cannot start.
+- Loading bar on the web page, automatic retry of an interrupted download, and a readable error screen with a retry button when the game cannot start.
 - Sounds for a lost life, a cleared sector and a game over.
 - Level codes can be imported and exported through the clipboard on native builds.
 - Page icon, description and web app manifest.
 - Smoke test that starts the real web bundle in headless Chrome, and a Linux CI job.
 
 ### Changed
-- Boss fights are shorter: bosses have fewer hit points.
+- Bosses have fewer hit points, take damage from lasers and drop bonus capsules as they lose health.
+- Sudden death strikes no longer score, and they can hit the boss.
+- `M` mutes the sound effects only; `B` controls the music.
+- The level editor is hidden on touch screens; saved and shared levels can still be played there.
 - A ball that touches neither the paddle, a boss nor a breakable brick for ten seconds is nudged out of its loop.
 - `R` asks for a second press before it restarts a run in progress.
 - Victory and game over screens stay up for at least half a second.
 - Winning the last campaign sector leads back to the chapters page.
-- `F4` no longer ends a campaign run in progress.
+- `F4` no longer ends a campaign run from the game screen; go back to the menu first.
 - On the web, the high score and the unlocked sector only go up: a second tab cannot lower them.
+- The web bundle grows from 1.3 MB to 4.5 MB with the artwork, which loads after the start.
 - `main.rs` is split into rendering, effects, hotkeys, editor input and resume modules.
 
 ### Fixed
 - Lasers could pass through mini-bricks at low frame rates.
 - Testing a level from the editor damaged the drawn board.
 - Two tabs or windows could erase each other's saved levels.
-- On touch screens the paddle could stop answering after a pause.
+- The paddle could not be moved with the keyboard: it kept returning to the mouse pointer.
+- The Windows program needed the Visual C++ runtime to be installed; the C runtime is now linked into it.
 - The paddle jumped to the pointer when a run was resumed.
 - Clearing a board on the tick the last ball leaves now counts as a win.
 - The combo no longer carries over from one board to the next.
-- Paste did not work in the level import field.
 - Sound kept playing when the page was hidden.
-- The game could sit under the notch or the home indicator of a phone.
 - Trackpad scrolling turned several menu pages at once.
+- Only in the browser version published on 2026-11-12: paste did not work in the level import field, the paddle could stop answering on touch screens after a pause, and the page could sit under the notch of a phone.
 
 ## [0.1.0] - 2026-11-10
 
