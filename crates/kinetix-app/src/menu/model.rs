@@ -62,6 +62,8 @@ pub struct MenuModel {
     pub library_max: usize,
     /// True when the application can quit (native builds).
     pub quit_supported: bool,
+    /// False on touch screens: the level editor needs a keyboard, its entries are hidden.
+    pub editor_available: bool,
     pub language: Language,
     /// Already localised name of the active renderer.
     pub renderer_name: String,
@@ -80,6 +82,7 @@ impl MenuModel {
             library: Vec::new(),
             library_max: 0,
             quit_supported: false,
+            editor_available: true,
             language: Language::En,
             renderer_name: String::new(),
             sfx_on: true,

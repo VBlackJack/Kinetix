@@ -55,13 +55,13 @@ use session::{
     advance_after_victory, apply_session_pause_action, delete_library_level, enter_editor,
     level_label, restart_current, resume_play_from_title, save_board_to_library, start_editor_test,
     start_library_level, start_run_from_title, start_satisfaction, sync_progress,
-    victory_continues, LibraryOutcome, PauseOutcome, RestartOutcome, SaveTracker, Session,
-    VictoryOutcome,
+    victory_continues, victory_outcome, LibraryOutcome, PauseOutcome, RestartOutcome, SaveTracker,
+    Session, VictoryOutcome,
 };
 use std::collections::BTreeSet;
 use title::{
     build_menu_model, build_worlds, is_sector_unlocked, open_menu_page, pointer_frame,
-    read_menu_input, MenuModelCache, MenuModelKey, MenuModelSource,
+    read_menu_input, MenuModelCache, MenuModelKey, MenuModelSource, WheelPager,
 };
 use tuning::*;
 use vfx::{
@@ -187,6 +187,12 @@ fn backdrop_rect_for_layout(sw: f32, sh: f32, scale: f32, ox: f32, oy: f32) -> R
 fn backdrop_rect(sw: f32, sh: f32, arena_w: f32, arena_h: f32) -> Rect {
     let (scale, ox, oy) = letterbox(sw, sh, arena_w, arena_h);
     backdrop_rect_for_layout(sw, sh, scale, ox, oy)
+}
+
+/// Camera target of the backdrop pass: the centre of the backdrop rect, which is off the arena
+/// centre when the arena is not centred in the window (touch layouts), plus the shake.
+fn backdrop_camera_target(backdrop: Rect, shake: Vec2) -> Vec2 {
+    vec2(backdrop.x + backdrop.w * 0.5, backdrop.y + backdrop.h * 0.5) + shake
 }
 
 /// Physical-pixel viewport rectangle of the arena for `Camera2D::viewport` (OpenGL bottom-up Y).
@@ -546,7 +552,54 @@ fn full_charset_sizes(dpi: f32) -> BTreeSet<u16> {
         .collect()
 }
 
+/// Locale key of the line under the victory title, which names where the next input leads.
+fn victory_sub_key(outcome: VictoryOutcome, touch_mode: bool) -> &'static str {
+    match (outcome, touch_mode) {
+        (VictoryOutcome::NextLevel, false) => "status.victory_sub",
+        (VictoryOutcome::NextLevel, true) => "status.victory_sub_touch",
+        (VictoryOutcome::ToTitle(_), false) => "status.victory_sub_list",
+        (VictoryOutcome::ToTitle(_), true) => "status.victory_sub_list_touch",
+        (VictoryOutcome::ToEditor, false) => "status.victory_sub_editor",
+        (VictoryOutcome::ToEditor, true) => "status.victory_sub_editor_touch",
+    }
+}
+
+/// Locale key of the line under the game over title.
+fn game_over_sub_key(touch_mode: bool) -> &'static str {
+    if touch_mode {
+        "status.game_over_sub_touch"
+    } else {
+        "status.game_over_sub"
+    }
+}
+
+/// Sound of what a world update did to the run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RunSound {
+    LifeLost,
+    SectorCleared,
+    GameOver,
+}
+
+/// The one sound owed after a world update; a game over replaces the lost life.
+fn run_sound(
+    before: SessionStatus,
+    after: SessionStatus,
+    lives_before: u32,
+    lives: u32,
+) -> Option<RunSound> {
+    match after {
+        SessionStatus::GameOver if before != after => Some(RunSound::GameOver),
+        SessionStatus::Victory if before != after => Some(RunSound::SectorCleared),
+        _ if lives < lives_before => Some(RunSound::LifeLost),
+        _ => None,
+    }
+}
+
 struct HudContext<'a> {
+    /// Where a victory on this board leads.
+    victory_outcome: VictoryOutcome,
+    touch_mode: bool,
     world: &'a GameWorld,
     /// One-based number and name of the board being played.
     level_number: usize,
@@ -702,6 +755,7 @@ async fn main() {
     let mut restart_confirm = RestartConfirm::default();
     let mut paint_gate = PaintGate::default();
     let mut last_pointer_bounds: Option<(f32, f32)> = None;
+    let mut wheel_pager = WheelPager::default();
     let mut editor_brush = BrickKind::Standard {
         hp: 1,
         max_hp: 1,
@@ -734,6 +788,8 @@ async fn main() {
         let theme = &theme_reg.themes[theme_idx % theme_reg.themes.len()];
         let arena_pointer =
             current_arena_pointer(world.config.arena.width, world.config.arena.height);
+
+        let wheel_step = wheel_pager.feed(mouse_wheel().1);
 
         sfx.update_music(
             world.boss.is_some(),
@@ -787,7 +843,8 @@ async fn main() {
                 grab_state.grab_session_live = true;
             }
         }
-        if is_key_pressed(KeyCode::M) {
+        // Key codes are physical: [M] sits where QWERTY has [;] on an AZERTY keyboard.
+        if is_key_pressed(KeyCode::M) || is_key_pressed(KeyCode::Semicolon) {
             sfx.muted = !sfx.muted;
             persist_audio_settings(&sfx, reduce_motion);
         }
@@ -1007,6 +1064,7 @@ async fn main() {
                 library_len: library.entries.len(),
                 library_next_id: library.next_id,
                 high_score: shown_high_score,
+                editor_available: !touch_mode,
             };
             menu_model.get(key, || {
                 build_menu_model(&MenuModelSource {
@@ -1018,6 +1076,7 @@ async fn main() {
                     satisfaction_names: &satisfaction_names,
                     library: &library,
                     quit_supported: cfg!(not(target_arch = "wasm32")),
+                    editor_available: !touch_mode,
                     language: lang,
                     renderer_name: i18n.t(&theme.name_key).to_owned(),
                     sfx_on: !sfx.muted,
@@ -1048,6 +1107,7 @@ async fn main() {
                 );
                 let input = read_menu_input(
                     pointer,
+                    wheel_step,
                     |x, y| screen_to_arena(x, y, view_scale, view_ox, view_oy),
                     dev_enter_consumed,
                     dev_esc_consumed,
@@ -1191,18 +1251,23 @@ async fn main() {
                 }
                 if is_key_pressed(KeyCode::X) {
                     let code = world.export_level_code();
-                    share_level_code(
+                    let shared = share_level_code(
                         &code,
                         i18n.t("editor.share_prompt"),
                         i18n.t("touch.modal_copy"),
                         i18n.t("touch.modal_cancel"),
                     );
+                    let (key, color) = if shared {
+                        ("editor.exported", theme.text_accent)
+                    } else {
+                        ("editor.export_failed", MALUS_COLOR)
+                    };
                     popups.push(FloatingPopup {
                         x: POPUP_X,
                         y: POPUP_Y,
-                        text: i18n.t("editor.exported").to_string(),
+                        text: i18n.t(key).to_string(),
                         life: POPUP_LIFE_SEC,
-                        color: rgba(theme.text_accent),
+                        color: rgba(color),
                     });
                 }
                 if is_key_pressed(KeyCode::S) {
@@ -1315,6 +1380,7 @@ async fn main() {
                     );
                     let input = read_menu_input(
                         pointer,
+                        wheel_step,
                         |x, y| screen_to_arena(x, y, view_scale, view_ox, view_oy),
                         dev_enter_consumed,
                         dev_esc_consumed,
@@ -1459,7 +1525,11 @@ async fn main() {
                                 &satisfaction_levels.levels,
                             );
                             match outcome {
-                                VictoryOutcome::NextLevel => {}
+                                VictoryOutcome::NextLevel => {
+                                    if session.source == PlaySource::Campaign {
+                                        last_started_sector = Some(world.current_level_idx);
+                                    }
+                                }
                                 VictoryOutcome::ToTitle(page) => {
                                     open_menu_page(
                                         &mut menu,
@@ -1517,6 +1587,12 @@ async fn main() {
                         world.reset_paddle_and_ball();
                     }
                 }
+                match run_sound(prev_status, world.status, lives_before, world.lives) {
+                    Some(RunSound::LifeLost) => sfx.play_life_lost(),
+                    Some(RunSound::SectorCleared) => sfx.play_sector_cleared(),
+                    Some(RunSound::GameOver) => sfx.play_game_over(),
+                    None => {}
+                }
                 sync_progress(&mut progress_guard, &dev_state, &mut world, session.source);
                 if prev_status == SessionStatus::Playing && world.status != SessionStatus::Playing {
                     save_tracker.persist(&world, theme_idx, lang == Language::Fr, now_sec);
@@ -1568,7 +1644,12 @@ async fn main() {
                     screen,
                     world.status,
                     menu_play,
-                    victory_continues(session.source, &world, satisfaction_levels.levels.len()),
+                    victory_continues(
+                        session.source,
+                        &world,
+                        level_pack.levels.len(),
+                        satisfaction_levels.levels.len(),
+                    ),
                 ),
                 restart_confirm.restarts_at_once(world.status, now_sec),
             )
@@ -1896,7 +1977,7 @@ async fn main() {
         clear_background(LETTERBOX_COLOR);
         set_camera(&Camera2D {
             zoom: vec2(2.0 / backdrop.w, 2.0 / backdrop.h),
-            target: shake_target,
+            target: backdrop_camera_target(backdrop, vec2(shake_x, shake_y)),
             ..Default::default()
         });
         // Drawn rect inflated by the shake amplitude so the shaking camera never shows the clear colour.
@@ -1964,6 +2045,13 @@ async fn main() {
             draw_popups(&popups, &ui_font);
         }
         draw_hud(&HudContext {
+            victory_outcome: victory_outcome(
+                session.source,
+                &world,
+                level_pack.levels.len(),
+                satisfaction_levels.levels.len(),
+            ),
+            touch_mode,
             world: &world,
             level_number,
             level_name,
@@ -2624,6 +2712,8 @@ fn draw_hud(ctx: &HudContext) {
         editor_mode,
         rt_w,
         rt_h,
+        victory_outcome,
+        touch_mode,
     } = *ctx;
     let pri = rgba(theme.text_primary);
     let acc = rgba(theme.text_accent);
@@ -2816,7 +2906,7 @@ fn draw_hud(ctx: &HudContext) {
             draw_overlay_box(
                 font,
                 i18n.t("status.victory"),
-                i18n.t("status.victory_sub"),
+                i18n.t(victory_sub_key(victory_outcome, touch_mode)),
                 acc,
                 pri,
             );
@@ -2825,7 +2915,7 @@ fn draw_hud(ctx: &HudContext) {
             draw_overlay_box(
                 font,
                 i18n.t("status.game_over"),
-                i18n.t("status.game_over_sub"),
+                i18n.t(game_over_sub_key(touch_mode)),
                 acc,
                 pri,
             );
@@ -3248,6 +3338,23 @@ mod tests {
     }
 
     #[test]
+    fn the_backdrop_camera_shows_the_whole_window_when_the_arena_is_off_centre() {
+        for (sw, sh) in [(390.0_f32, 844.0_f32), (844.0_f32, 390.0_f32)] {
+            let (s, ox, oy) = in_game_letterbox(sw, sh, ARENA_W, ARENA_H, true);
+            let rect = backdrop_rect_for_layout(sw, sh, s, ox, oy);
+            let target = backdrop_camera_target(rect, Vec2::ZERO);
+            assert!((target.x - rect.w * 0.5 - rect.x).abs() < EPS);
+            assert!((target.y - rect.h * 0.5 - rect.y).abs() < EPS);
+            assert!(
+                (target.y - ARENA_H * 0.5).abs() > 1.0,
+                "not the arena centre"
+            );
+            let shaken = backdrop_camera_target(rect, vec2(3.0, -2.0));
+            assert_eq!(shaken - target, vec2(3.0, -2.0));
+        }
+    }
+
+    #[test]
     fn screen_to_arena_maps_corners_and_center() {
         let (s, ox, oy) = letterbox(960.0, 960.0, ARENA_W, ARENA_H);
         let (x0, y0) = screen_to_arena(ox, oy, s, ox, oy);
@@ -3619,6 +3726,7 @@ mod tests {
         assert!(victory_continues(
             PlaySource::Campaign,
             &world,
+            pack.levels.len(),
             satisfaction.len()
         ));
         let last = satisfaction.len() - 1;
@@ -3626,17 +3734,20 @@ mod tests {
         assert!(!victory_continues(
             PlaySource::Satisfaction,
             &world,
+            pack.levels.len(),
             satisfaction.len()
         ));
         world.load_pack_level(0, &satisfaction, PlaySource::Satisfaction.pack_rules());
         assert!(victory_continues(
             PlaySource::Satisfaction,
             &world,
+            pack.levels.len(),
             satisfaction.len()
         ));
         assert!(!victory_continues(
             PlaySource::Library(1),
             &world,
+            pack.levels.len(),
             satisfaction.len()
         ));
     }
@@ -3733,6 +3844,53 @@ mod tests {
             paused,
             "no other bit is touched"
         );
+    }
+
+    #[test]
+    fn end_screen_lines_name_the_destination_and_fit_touch_players() {
+        use kinetix_app::menu::PageId;
+        let outcomes = [
+            VictoryOutcome::NextLevel,
+            VictoryOutcome::ToTitle(PageId::Library),
+            VictoryOutcome::ToEditor,
+        ];
+        for (code, catalog) in catalogs() {
+            let mut texts = BTreeSet::new();
+            for outcome in outcomes {
+                for touch in [false, true] {
+                    let key = victory_sub_key(outcome, touch);
+                    assert_ne!(catalog.t(key), key, "{code}: missing {key}");
+                    texts.insert(catalog.t(key).to_owned());
+                }
+            }
+            assert_eq!(texts.len(), 2 * outcomes.len(), "{code}: one line each");
+            let touch_keys = outcomes
+                .iter()
+                .map(|&outcome| victory_sub_key(outcome, true))
+                .chain([game_over_sub_key(true)]);
+            for key in touch_keys {
+                let text = catalog.t(key);
+                assert_ne!(text, key, "{code}: missing {key}");
+                let lower = text.to_lowercase();
+                for word in ["click", "cliqu", "space", "espace", " r ", "tab"] {
+                    assert!(!lower.contains(word), "{code}/{key}: {word}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn each_end_of_ball_or_board_has_one_sound() {
+        use SessionStatus::{GameOver, Playing, Victory};
+        assert_eq!(run_sound(Playing, Playing, 3, 3), None);
+        assert_eq!(run_sound(Playing, Playing, 3, 2), Some(RunSound::LifeLost));
+        assert_eq!(
+            run_sound(Playing, Victory, 3, 3),
+            Some(RunSound::SectorCleared)
+        );
+        assert_eq!(run_sound(Playing, GameOver, 1, 0), Some(RunSound::GameOver));
+        assert_eq!(run_sound(GameOver, GameOver, 0, 0), None);
+        assert_eq!(run_sound(Victory, Victory, 3, 3), None);
     }
 
     #[test]

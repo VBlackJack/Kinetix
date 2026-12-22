@@ -17,6 +17,8 @@
 use kinetix_core::level_code::LevelCodeError;
 #[cfg(target_arch = "wasm32")]
 use kinetix_core::level_code::LEVEL_CODE_MAX_LEN;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::atomic::{AtomicBool, Ordering};
 
 #[cfg(target_arch = "wasm32")]
 #[link(wasm_import_module = "env")]
@@ -118,12 +120,21 @@ impl SoundBank {
     pub fn play_portal(&self) {
         self.emit(8, 0);
     }
+    pub fn play_life_lost(&self) {
+        self.emit(9, 0);
+    }
+    pub fn play_sector_cleared(&self) {
+        self.emit(10, 0);
+    }
+    pub fn play_game_over(&self) {
+        self.emit(11, 0);
+    }
 }
 
-/// Shows the level code to the player (web: clipboard + non-blocking DOM modal).
-#[allow(unused_variables)]
-pub fn share_level_code(code: &str, message: &str, copy_label: &str, close_label: &str) {
-    #[cfg(target_arch = "wasm32")]
+/// Hands the level code to the player (web: clipboard + non-blocking DOM modal; native:
+/// clipboard). False when the code could not be handed over.
+#[cfg(target_arch = "wasm32")]
+pub fn share_level_code(code: &str, message: &str, copy_label: &str, close_label: &str) -> bool {
     unsafe {
         kinetix_share_level(
             code.as_ptr(),
@@ -136,9 +147,21 @@ pub fn share_level_code(code: &str, message: &str, copy_label: &str, close_label
             close_label.len() as u32,
         );
     }
+    true
 }
 
-/// Opens the non-blocking DOM level import modal on the web build (no-op natively).
+#[cfg(not(target_arch = "wasm32"))]
+pub fn share_level_code(code: &str, _message: &str, _copy_label: &str, _close_label: &str) -> bool {
+    macroquad::miniquad::window::clipboard_set(code);
+    // Setting reports nothing: read back to know whether it worked.
+    macroquad::miniquad::window::clipboard_get().as_deref() == Some(code)
+}
+
+/// Set by a native import request, consumed by the next poll.
+#[cfg(not(target_arch = "wasm32"))]
+static NATIVE_IMPORT_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// Asks for a level code to import: the non-blocking DOM modal on the web, the clipboard natively.
 #[allow(unused_variables)]
 pub fn request_import_level_code(
     message: &str,
@@ -146,6 +169,8 @@ pub fn request_import_level_code(
     import_label: &str,
     close_label: &str,
 ) {
+    #[cfg(not(target_arch = "wasm32"))]
+    NATIVE_IMPORT_REQUESTED.store(true, Ordering::Relaxed);
     #[cfg(target_arch = "wasm32")]
     unsafe {
         kinetix_request_import_level(
@@ -161,7 +186,7 @@ pub fn request_import_level_code(
     }
 }
 
-/// Polls whether the DOM level import modal submitted a code.
+/// Polls for the level code asked for: what the DOM modal submitted, or the clipboard.
 #[cfg(target_arch = "wasm32")]
 pub fn poll_imported_level_code() -> Option<Result<String, LevelCodeError>> {
     let mut buf = vec![0u8; LEVEL_CODE_MAX_LEN];
@@ -182,7 +207,32 @@ pub fn poll_imported_level_code() -> Option<Result<String, LevelCodeError>> {
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn poll_imported_level_code() -> Option<Result<String, LevelCodeError>> {
-    None
+    NATIVE_IMPORT_REQUESTED
+        .swap(false, Ordering::Relaxed)
+        .then(|| imported_from_clipboard(macroquad::miniquad::window::clipboard_get()))
+}
+
+/// What the clipboard holds as a level code; an empty clipboard is an error.
+#[cfg(not(target_arch = "wasm32"))]
+fn imported_from_clipboard(text: Option<String>) -> Result<String, LevelCodeError> {
+    text.filter(|t| !t.trim().is_empty())
+        .ok_or(LevelCodeError::Empty)
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_empty_clipboard_is_an_error_and_a_code_passes_through() {
+        for empty in [None, Some(String::new()), Some("  \n".to_owned())] {
+            assert_eq!(imported_from_clipboard(empty), Err(LevelCodeError::Empty));
+        }
+        assert_eq!(
+            imported_from_clipboard(Some("KTX1:1".to_owned())),
+            Ok("KTX1:1".to_owned())
+        );
+    }
 }
 
 /// Keeps the document `lang` attribute in sync with the UI language (web only).

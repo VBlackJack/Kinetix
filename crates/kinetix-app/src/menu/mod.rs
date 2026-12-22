@@ -29,8 +29,8 @@ pub use render::draw_menu;
 pub use state::Menu;
 pub use widgets::{
     fit_to_sizes, page_layout, Activation, Align, Label, PageId, PageLayout, PageStep, Role,
-    TextItem, Tone, UiRect, Widget, CONFIRM_DELETE_KEY, CONTROLS_KEYS, MENU_FONT_SIZES,
-    SIZE_HOME_TITLE,
+    TextItem, Tone, UiRect, Widget, CONFIRM_DELETE_KEY, CONTROLS_KEYS, LEVEL_CHEAT_ENABLED,
+    MENU_FONT_SIZES, SIZE_HOME_TITLE,
 };
 
 #[cfg(test)]
@@ -173,6 +173,32 @@ mod tests {
     }
 
     #[test]
+    fn a_menu_without_an_editor_offers_no_way_into_it() {
+        let mut model = MenuModel::empty();
+        model.editor_available = false;
+        for page in [PageId::Home, PageId::Library] {
+            for widget in page_layout(page, &model, 0).widgets {
+                assert_ne!(
+                    widget.activation,
+                    Activation::Navigate(PageId::Library),
+                    "{page:?}"
+                );
+                assert_ne!(
+                    widget.activation,
+                    Activation::Emit(MenuAction::OpenEditor),
+                    "{page:?}"
+                );
+            }
+        }
+        model.editor_available = true;
+        let home = page_layout(PageId::Home, &model, 0);
+        assert_eq!(
+            home.widgets[2].activation,
+            Activation::Navigate(PageId::Library)
+        );
+    }
+
+    #[test]
     fn controls_reference_covers_the_existing_controls_keys() {
         let root: Value = serde_json::from_str(RAW_EN).unwrap();
         let controls = lookup(&root, "controls")
@@ -183,6 +209,15 @@ mod tests {
             assert!(CONTROLS_KEYS.contains(&key.as_str()), "{key} not listed");
         }
         assert_eq!(CONTROLS_KEYS.len(), controls.len());
+    }
+
+    #[test]
+    fn the_level_hint_is_listed_only_with_the_cheat() {
+        let has_hint = |cheat: bool| {
+            super::widgets::listed_controls(cheat).any(|key| key == "controls.level_hint")
+        };
+        assert!(has_hint(true));
+        assert!(!has_hint(false));
     }
 
     #[test]

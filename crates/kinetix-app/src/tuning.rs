@@ -54,6 +54,17 @@ pub const END_SCREEN_LOCK_SEC: f64 = 0.5;
 /// Time within which a second [R] confirms the restart of a live run.
 pub const RESTART_CONFIRM_SEC: f64 = 2.0;
 
+// ---- Menu wheel ----
+/// Wheel travel that turns one list page, in the unit of the platform: a mouse notch is 120 on
+/// Windows, about 100 pixels in a browser (a trackpad sends many small steps), 1 elsewhere.
+pub const WHEEL_PAGE_THRESHOLD: f32 = if cfg!(target_arch = "wasm32") {
+    50.0
+} else if cfg!(target_os = "windows") {
+    120.0
+} else {
+    1.0
+};
+
 // ---- Persistence ----
 /// Minimum delay between two automatic saves triggered by a new high score.
 pub const HIGH_SCORE_SAVE_INTERVAL_SEC: f64 = 5.0;
@@ -262,8 +273,7 @@ pub const RESUME_R: u32 = 16;
 pub const RESUME_F3: u32 = 32;
 pub const RESUME_F4: u32 = 64;
 pub const RESUME_TAB: u32 = 128;
-/// Debug-only "next sector" cheat (F3); release builds neither bind the key nor advertise it.
-pub const LEVEL_CHEAT_ENABLED: bool = cfg!(debug_assertions);
+pub use kinetix_app::menu::LEVEL_CHEAT_ENABLED;
 /// Resume gestures contributed by the F3 cheat: none when the cheat is compiled out.
 pub const RESUME_CHEAT_MASK: u32 = if LEVEL_CHEAT_ENABLED { RESUME_F3 } else { 0 };
 

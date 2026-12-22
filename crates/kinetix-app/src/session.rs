@@ -243,37 +243,54 @@ pub(crate) fn advance_after_victory(
     campaign: &[LevelDef],
     satisfaction: &[LevelDef],
 ) -> VictoryOutcome {
-    match session.source {
-        PlaySource::Campaign if world.is_campaign_board() => {
+    let outcome = victory_outcome(session.source, world, campaign.len(), satisfaction.len());
+    if outcome == VictoryOutcome::NextLevel {
+        if session.source == PlaySource::Satisfaction {
+            world.load_pack_level(
+                world.current_level_idx + 1,
+                satisfaction,
+                PlaySource::Satisfaction.pack_rules(),
+            );
+        } else {
             next_sector(world, dev, campaign, PlaySource::Campaign);
-            VictoryOutcome::NextLevel
         }
-        PlaySource::Campaign | PlaySource::EditorTest => VictoryOutcome::ToEditor,
-        PlaySource::Satisfaction => {
-            let next = world.current_level_idx + 1;
-            if next < satisfaction.len() {
-                world.load_pack_level(next, satisfaction, PlaySource::Satisfaction.pack_rules());
+    }
+    outcome
+}
+
+/// Where acknowledging a victory on the current board leads. Winning the last campaign sector
+/// leads back to the chapters page.
+pub(crate) fn victory_outcome(
+    source: PlaySource,
+    world: &GameWorld,
+    campaign_len: usize,
+    satisfaction_len: usize,
+) -> VictoryOutcome {
+    let has_next = |len: usize| world.current_level_idx + 1 < len;
+    match source {
+        PlaySource::Campaign if world.is_campaign_board() => {
+            if has_next(campaign_len) {
                 VictoryOutcome::NextLevel
             } else {
-                VictoryOutcome::ToTitle(PageId::Satisfaction)
+                VictoryOutcome::ToTitle(PageId::Chapters)
             }
         }
+        PlaySource::Campaign | PlaySource::EditorTest => VictoryOutcome::ToEditor,
+        PlaySource::Satisfaction if has_next(satisfaction_len) => VictoryOutcome::NextLevel,
+        PlaySource::Satisfaction => VictoryOutcome::ToTitle(PageId::Satisfaction),
         PlaySource::Library(_) => VictoryOutcome::ToTitle(PageId::Library),
     }
 }
 
 /// True when a victory on the current board goes on to another board (no title or editor
-/// screen in between): the campaign sector list, or the satisfaction pack before its last level.
+/// screen in between).
 pub(crate) fn victory_continues(
     source: PlaySource,
     world: &GameWorld,
+    campaign_len: usize,
     satisfaction_len: usize,
 ) -> bool {
-    match source {
-        PlaySource::Campaign => world.is_campaign_board(),
-        PlaySource::Satisfaction => world.current_level_idx + 1 < satisfaction_len,
-        PlaySource::Library(_) | PlaySource::EditorTest => false,
-    }
+    victory_outcome(source, world, campaign_len, satisfaction_len) == VictoryOutcome::NextLevel
 }
 
 /// Number and name shown by the HUD for the board being played. A test play from the editor shows
@@ -1513,7 +1530,8 @@ mod tests {
                         .import_level_code(&world.export_level_code())
                         .expect("valid code"),
                 }
-                let expected = victory_continues(source, &world, satisfaction.len());
+                let expected =
+                    victory_continues(source, &world, campaign.levels.len(), satisfaction.len());
                 let session = Session {
                     source,
                     editor_snapshot: None,
@@ -1720,6 +1738,29 @@ mod tests {
         );
         assert!(session.editor_snapshot.is_none());
         assert_eq!(world.score, 900);
+    }
+
+    #[test]
+    fn winning_the_last_campaign_sector_opens_the_chapters_page() {
+        let (mut world, campaign) = dev_test_world();
+        let last = campaign.levels.len() - 1;
+        let mut dev = DevState::default();
+        start_run_from_title(
+            &mut world,
+            &mut dev,
+            &campaign.levels,
+            last,
+            PlaySource::Campaign,
+        );
+        let outcome = advance_after_victory(
+            &Session::campaign(),
+            &mut world,
+            &mut dev,
+            &campaign.levels,
+            &coarse_satisfaction(),
+        );
+        assert_eq!(outcome, VictoryOutcome::ToTitle(PageId::Chapters));
+        assert_eq!(world.current_level_idx, last, "sector 1 is not loaded");
     }
 
     #[test]
