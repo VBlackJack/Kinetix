@@ -554,6 +554,11 @@ async fn main() {
                 high_score: shown_high_score,
                 editor_available: !touch_mode,
             };
+            // A hotkey may have switched the language since this frame picked its catalog.
+            let i18n = match lang {
+                Language::En => &catalog_en,
+                Language::Fr => &catalog_fr,
+            };
             menu_model.get(key, || {
                 let mut model = build_menu_model(&MenuModelSource {
                     i18n,
