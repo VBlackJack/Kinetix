@@ -12,7 +12,22 @@
         "satisfaction": "MODE SATISFACTION",
         "editor": "ÉDITEUR",
         "options": "OPTIONS",
-        "quit": "QUITTER"
+        "quit": "QUITTER",
+        "library": "MES NIVEAUX",
+        "daily": "DÉFI DU JOUR",
+        "play": "JOUER",
+        "continue": "CONTINUER"
+      },
+      "daily": {
+        "play_today": "À JOUER",
+        "done": "RÉUSSI - SÉRIE {count}",
+        "streak": "SÉRIE {count}"
+      },
+      "continue_line": "Secteur {number} - {name}",
+      "progress": {
+        "next_trail": "PROCHAINE TRAÎNÉE : {name} ({have}/{need} médailles)",
+        "next_trail_name": "PROCHAINE TRAÎNÉE : {name}",
+        "next_trail_count": "{have}/{need} médailles"
       }
     },
     "common": {
@@ -42,18 +57,49 @@
         "language": "LANGUE",
         "renderer": "RENDU",
         "sfx": "EFFETS SONORES",
-        "music": "MUSIQUE"
+        "music": "MUSIQUE",
+        "reduce_motion": "MOUVEMENTS RÉDUITS",
+        "trail": "TRAÎNÉE"
       },
       "value": {
         "on": "ACTIVÉ",
-        "off": "DÉSACTIVÉ"
+        "off": "DÉSACTIVÉ",
+        "auto": "AUTO"
       },
       "button": {
-        "controls": "COMMANDES"
+        "controls": "COMMANDES",
+        "minus": "-",
+        "plus": "+"
       }
     },
     "controls": {
-      "title": "COMMANDES"
+      "title": "COMMANDES",
+      "group": {
+        "play": "JEU",
+        "display": "SON ET AFFICHAGE",
+        "tools": "OUTILS"
+      },
+      "key": {
+        "space": "Espace",
+        "left_click": "Clic gauche",
+        "right_click": "Clic droit",
+        "shift": "Maj",
+        "esc": "Échap"
+      },
+      "action": {
+        "launch": "Lancer, tirer",
+        "vortex": "Vortex (maintenir)",
+        "pause": "Pause",
+        "restart": "Recommencer",
+        "title_menu": "Menu titre",
+        "sounds": "Activer les sons",
+        "music": "Activer la musique",
+        "theme": "Changer de style",
+        "language": "Langue EN/FR",
+        "motion": "Mouvements réduits",
+        "editor": "Éditeur de niveaux",
+        "next_sector": "Secteur suivant"
+      }
     },
     "pause": {
       "title": "PAUSE",
@@ -88,6 +134,23 @@
         "full": "BIBLIOTHÈQUE PLEINE",
         "deleted": "NIVEAU SUPPRIMÉ"
       }
+    },
+    "shared": {
+      "paused": "Votre partie est en pause. Jouer ce niveau y mettra fin.",
+      "title": "QUELQU'UN VOUS A PARTAGÉ UN NIVEAU",
+      "bricks": "{count} BRIQUES",
+      "level_name": "NIVEAU PARTAGÉ",
+      "button": {
+        "play": "JOUER",
+        "save": "ENREGISTRER DANS MES NIVEAUX",
+        "dismiss": "PAS MAINTENANT"
+      }
+    },
+    "touch_help": {
+      "move": "Glissez le doigt sur la bande de commande pour déplacer la raquette",
+      "launch": "Touchez LANCER pour libérer la balle et tirer au laser",
+      "vortex": "Maintenez VORTEX pour courber la course des balles",
+      "pause": "Touchez PAUSE pour arrêter la partie à tout moment"
     }
   },
   "campaigns": {
@@ -107,7 +170,6 @@
     "level": "SECTEUR",
     "combo": "COMBO",
     "vortex": "VORTEX",
-    "boss": "NOYAU OMEGA",
     "theme": "RENDU",
     "lang": "LANGUE",
     "fps": "IPS"
@@ -121,7 +183,8 @@
     "editor_hint": "[F4] Éditeur",
     "mute_hint": "[M] Sons  [B] Musique",
     "pause_hint": "[P / ÉCHAP] Pause",
-    "restart_hint": "[R] Recommencer"
+    "restart_hint": "[R] Recommencer",
+    "motion_hint": "[F6] Mouvements réduits"
   },
   "dev": {
     "badge": "DEV",
@@ -156,7 +219,9 @@
     "exported": "CODE DU NIVEAU EXPORTÉ !",
     "imported": "NIVEAU PERSONNALISÉ IMPORTÉ !",
     "share_prompt": "Code du niveau (à copier pour le partager) :",
-    "paste_prompt": "Collez un code de niveau (KTX1:...) :",
+    "paste_prompt": "Collez un code ou un lien de niveau :",
+    "share_link_prompt": "Lien du niveau (à copier pour le partager) :",
+    "exported_link": "LIEN DU NIVEAU COPIÉ !",
     "export_failed": "IMPOSSIBLE DE COPIER LE CODE DU NIVEAU",
     "import_invalid": "CODE DE NIVEAU INVALIDE",
     "import_too_long": "CODE DE NIVEAU TROP LONG",
@@ -169,9 +234,11 @@
     "paused_sub": "P pour reprendre, ou TAB pour le Menu Titre",
     "victory": "SECTEUR NETTOYÉ !",
     "victory_sub": "Cliquez ou appuyez sur ESPACE pour continuer",
+    "victory_sub_daily": "Cliquez ou appuyez sur ESPACE pour revenir au défi du jour",
     "victory_sub_list": "Cliquez ou appuyez sur ESPACE pour revenir à la liste",
     "victory_sub_editor": "Cliquez ou appuyez sur ESPACE pour revenir à l'éditeur",
     "victory_sub_touch": "Touchez l'écran pour continuer",
+    "victory_sub_daily_touch": "Touchez l'écran pour revenir au défi du jour",
     "victory_sub_list_touch": "Touchez l'écran pour revenir à la liste",
     "victory_sub_editor_touch": "Touchez l'écran pour revenir à l'éditeur",
     "game_over": "ÉCHEC CRITIQUE - FIN DE PARTIE",
@@ -179,7 +246,23 @@
     "game_over_sub_touch": "Touchez l'écran pour relancer",
     "restart_confirm": "APPUYEZ ENCORE SUR R POUR RECOMMENCER",
     "sudden_death": "FOUDRE SURVOLTÉE ACTIVE",
-    "portal_warp": "TÉLÉPORTATION !"
+    "portal_warp": "TÉLÉPORTATION !",
+    "victory_sub_keys": "Appuyez sur ESPACE pour le secteur suivant",
+    "victory_sub_daily_keys": "Appuyez sur ESPACE pour revenir au défi du jour",
+    "victory_sub_list_keys": "Appuyez sur ESPACE pour revenir à la liste",
+    "victory_sub_editor_keys": "Appuyez sur ESPACE pour revenir à l'éditeur",
+    "game_over_sub_keys": "ESPACE ou R pour relancer le secteur (TAB pour le menu)",
+    "result": {
+      "time": "TEMPS",
+      "best_time": "RECORD",
+      "points": "POINTS",
+      "streak": "SÉRIE",
+      "lives_lost": "VIES PERDUES",
+      "new_record": "NOUVEAU RECORD !",
+      "medal_new": "NOUVELLE !",
+      "medal_owned": "ACQUISE",
+      "medal_missing": "À OBTENIR"
+    }
   },
   "powerups": {
     "fireball": "BOULE DE FEU (Transperce & Brûle)",
@@ -233,6 +316,85 @@
     "modal_copy": "COPIER LE CODE",
     "modal_import": "IMPORTER",
     "modal_cancel": "FERMER",
-    "modal_placeholder": "KTX1:..."
+    "modal_placeholder": "KTX1:...",
+    "launch_hint": "Touchez LANCER pour lâcher la balle. Maintenez VORTEX pour l'attirer.",
+    "laser_hint": "Touchez TIRER pour faire feu. Maintenez VORTEX pour attirer la balle.",
+    "rotate_hint": "Tournez votre téléphone pour un plateau plus grand"
+  },
+  "medals": {
+    "title": "MÉDAILLES",
+    "total": "MÉDAILLES {won}/{total}",
+    "new": "NOUVELLE MÉDAILLE !",
+    "cleared": {
+      "name": "TERMINÉ",
+      "desc": "Terminer le secteur"
+    },
+    "flawless": {
+      "name": "SANS FAUTE",
+      "desc": "Le terminer sans perdre de balle"
+    },
+    "fast": {
+      "name": "ÉCLAIR",
+      "desc": "Le terminer dans le temps imparti"
+    }
+  },
+  "daily": {
+    "title": "DÉFI DU JOUR",
+    "share_prompt": "Votre résultat (à copier pour le partager) :",
+    "play": "JOUER LE DÉFI",
+    "done": "DÉFI RÉUSSI",
+    "streak": "SÉRIE : {count}",
+    "best_streak": "MEILLEURE SÉRIE : {count}",
+    "best_time": "MEILLEUR TEMPS : {time}"
+  },
+  "achievements": {
+    "title": "SUCCÈS",
+    "first_boss": {
+      "name": "TUEUR DE GÉANTS",
+      "desc": "Vaincre un premier boss"
+    },
+    "flawless": {
+      "name": "INTOUCHABLE",
+      "desc": "Obtenir 25 médailles sans faute"
+    },
+    "fast": {
+      "name": "VIF-ARGENT",
+      "desc": "Obtenir 50 médailles éclair"
+    },
+    "world_cleared": {
+      "name": "TOUR DU MONDE",
+      "desc": "Terminer tous les secteurs d'un monde"
+    },
+    "boss_master": {
+      "name": "MAÎTRE DES BOSS",
+      "desc": "Obtenir les trois médailles sur un boss"
+    },
+    "streak": {
+      "name": "HABITUÉ",
+      "desc": "Tenir 7 jours de suite au défi du jour"
+    }
+  },
+  "trails": {
+    "title": "TRAÎNÉES",
+    "locked": "{count} MÉDAILLES REQUISES",
+    "classic": "CLASSIQUE",
+    "ember": "BRAISE",
+    "frost": "GIVRE",
+    "toxic": "TOXIQUE",
+    "comet": "COMÈTE",
+    "plasma": "PLASMA",
+    "nova": "NOVA",
+    "prism": "PRISME"
+  },
+  "announce": {
+    "achievement": "SUCCÈS : {name}",
+    "trail": "NOUVELLE TRAÎNÉE : {name}"
+  },
+  "share": {
+    "copy_button": "COPIER",
+    "button": "PARTAGER",
+    "copied": "COPIÉ DANS LE PRESSE-PAPIERS",
+    "link_button": "COPIER LE LIEN",
+    "daily": "KINETIX - Défi du jour {date}\nSecteur : {sector}\nTemps : {time}\nMédailles : {medals}\nSérie : {streak}"
   }
 }

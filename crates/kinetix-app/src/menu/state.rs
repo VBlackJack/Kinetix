@@ -18,8 +18,7 @@
 
 use super::model::{LibraryId, MenuAction, MenuInput, MenuModel};
 use super::widgets::{
-    page_layout, Activation, Label, PageId, PageLayout, PageStep, Role, CONFIRM_DELETE_KEY,
-    SECTORS_PER_PAGE,
+    page_layout, Activation, Label, PageId, PageLayout, PageStep, Role, Widget, CONFIRM_DELETE_KEY,
 };
 
 /// A page left behind by navigation, restored by Back.
@@ -28,6 +27,16 @@ struct Frame {
     page: PageId,
     focus: usize,
     list_page: usize,
+    anchor: Option<Anchor>,
+}
+
+/// What focus stood on, and the list page size it was counted with. A window resize changes the
+/// size; the role finds the same entry again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Anchor {
+    page: PageId,
+    page_size: usize,
+    role: Role,
 }
 
 /// A pointer press remembered until release: page, list page, widget index.
@@ -52,6 +61,7 @@ pub struct Menu {
     renderer_dirty: bool,
     /// Library entry whose Delete button was activated once and now asks for confirmation.
     armed_delete: Option<LibraryId>,
+    anchor: Option<Anchor>,
 }
 
 impl Default for Menu {
@@ -72,6 +82,7 @@ impl Menu {
             pressed_on: None,
             renderer_dirty: false,
             armed_delete: None,
+            anchor: None,
         }
     }
 
@@ -90,6 +101,32 @@ impl Menu {
         self.last_pointer = pointer;
     }
 
+    /// Shows today's board over Home, focused on Play; Back returns to Home.
+    pub fn open_daily(&mut self, pointer: Option<(f32, f32)>) {
+        *self = Self::new();
+        self.stack.push(Frame {
+            page: PageId::Home,
+            focus: 0,
+            list_page: 0,
+            anchor: None,
+        });
+        self.page = PageId::Daily;
+        self.last_pointer = pointer;
+    }
+
+    /// Shows the offer of a received level over Home, focused on Play. Back and Escape decline.
+    pub fn open_shared(&mut self, pointer: Option<(f32, f32)>) {
+        *self = Self::new();
+        self.stack.push(Frame {
+            page: PageId::Home,
+            focus: 0,
+            list_page: 0,
+            anchor: None,
+        });
+        self.page = PageId::Shared;
+        self.last_pointer = pointer;
+    }
+
     /// Shows `page` the way a player gets there from Home: Back returns to Home with the button
     /// that leads to `page` focused. Home and Pause open as their own roots. A page no enabled
     /// Home button leads to is not opened: the menu stays on Home.
@@ -97,6 +134,8 @@ impl Menu {
         match page {
             PageId::Home => self.open_home(pointer),
             PageId::Pause => self.open_pause(pointer),
+            PageId::Daily => self.open_daily(pointer),
+            PageId::Shared => self.open_shared(pointer),
             _ => {
                 self.open_home(pointer);
                 let Some(focus) = self
@@ -111,6 +150,7 @@ impl Menu {
                     page: PageId::Home,
                     focus,
                     list_page: 0,
+                    anchor: None,
                 });
                 self.page = page;
                 self.enter_page(model);
@@ -166,7 +206,7 @@ impl Menu {
         layout
             .widgets
             .get(self.focus)
-            .is_some_and(|w| w.enabled && w.starts_play)
+            .is_some_and(|w| w.enabled && self.widget_starts_play(w, model))
     }
 
     /// True when the widget under `pointer` starts play when activated.
@@ -175,14 +215,66 @@ impl Menu {
         layout
             .hit(pointer.0, pointer.1)
             .and_then(|i| layout.widgets.get(i))
-            .is_some_and(|w| w.enabled && w.starts_play)
+            .is_some_and(|w| w.enabled && self.widget_starts_play(w, model))
+    }
+
+    /// Once today's board is cleared, its Home entry opens the daily page (results, replay and
+    /// sharing) instead of starting play.
+    fn opens_daily_page(&self, activation: Activation, model: &MenuModel) -> bool {
+        self.page == PageId::Home
+            && activation == Activation::Emit(MenuAction::StartDaily)
+            && model.daily.as_ref().is_some_and(|daily| daily.done_today)
+    }
+
+    fn widget_starts_play(&self, widget: &Widget, model: &MenuModel) -> bool {
+        widget.starts_play && !self.opens_daily_page(widget.activation, model)
     }
 
     /// Advances the menu by one frame and returns the action the app must perform.
     pub fn update(&mut self, input: &MenuInput, model: &MenuModel) -> MenuAction {
+        self.follow_page_size(model);
         let action = self.step(input, model);
+        self.follow_page_size(model);
+        self.keep_anchor(model);
         self.disarm_if_stale(model);
         action
+    }
+
+    /// Keeps focus on its entry when the number of entries per page changed under it.
+    fn follow_page_size(&mut self, model: &MenuModel) {
+        let Some(anchor) = self.anchor.filter(|a| a.page == self.page) else {
+            return;
+        };
+        let size = self.layout(model).page_size;
+        if size == anchor.page_size || size == 0 {
+            return;
+        }
+        self.list_page = match anchor.role {
+            Role::Item(item) | Role::Delete(item) => item / size,
+            _ => self.list_page * anchor.page_size / size,
+        };
+        let layout = self.layout(model);
+        self.list_page = layout.list_page;
+        self.focus = layout
+            .widgets
+            .iter()
+            .position(|w| w.role == anchor.role)
+            .unwrap_or(0);
+        self.pressed_on = None;
+        self.anchor = Some(Anchor {
+            page_size: size,
+            ..anchor
+        });
+    }
+
+    /// Remembers what focus stands on.
+    fn keep_anchor(&mut self, model: &MenuModel) {
+        let layout = self.layout(model);
+        self.anchor = layout.widgets.get(self.focus).map(|w| Anchor {
+            page: self.page,
+            page_size: layout.page_size,
+            role: w.role,
+        });
     }
 
     /// Drops the delete confirmation once focus left the armed button or the page changed.
@@ -225,7 +317,7 @@ impl Menu {
             self.pressed_on = hit.map(|i| (self.page, self.list_page, i));
             // A widget that starts play acts on the press: the web pointer lock requested by
             // the press gesture only lives a few hundred milliseconds, far less than a click.
-            if let Some(i) = hit.filter(|&i| layout.widgets[i].starts_play) {
+            if let Some(i) = hit.filter(|&i| self.widget_starts_play(&layout.widgets[i], model)) {
                 self.pressed_on = None;
                 self.focus = i;
                 return self.activate(&layout, i, model);
@@ -244,6 +336,10 @@ impl Menu {
         }
 
         if input.escape {
+            if self.page == PageId::Shared {
+                self.go_back();
+                return MenuAction::DismissShared;
+            }
             return self.go_back();
         }
         if input.enter {
@@ -278,11 +374,16 @@ impl Menu {
         if !widget.enabled {
             return MenuAction::None;
         }
-        match widget.activation {
+        self.perform(widget.activation, widget.role, model)
+    }
+
+    fn perform(&mut self, activation: Activation, role: Role, model: &MenuModel) -> MenuAction {
+        match activation {
             Activation::Navigate(page) => self.navigate(page, model),
             Activation::Back => self.go_back(),
+            _ if self.opens_daily_page(activation, model) => self.navigate(PageId::Daily, model),
             Activation::Page(step) => {
-                self.turn_page(model, widget.role, step);
+                self.turn_page(model, role, step);
                 MenuAction::None
             }
             Activation::Emit(MenuAction::DeleteLibrary(id)) => {
@@ -293,6 +394,10 @@ impl Menu {
                     self.armed_delete = Some(id);
                     MenuAction::None
                 }
+            }
+            Activation::Emit(action @ (MenuAction::SaveShared | MenuAction::DismissShared)) => {
+                self.go_back();
+                action
             }
             Activation::Emit(action) => {
                 if action == MenuAction::CycleRenderer {
@@ -336,6 +441,7 @@ impl Menu {
             page: self.page,
             focus: self.focus,
             list_page: self.list_page,
+            anchor: self.anchor,
         });
         self.page = page;
         self.pressed_on = None;
@@ -352,6 +458,7 @@ impl Menu {
         self.page = frame.page;
         self.focus = frame.focus;
         self.list_page = frame.list_page;
+        self.anchor = frame.anchor;
         self.pressed_on = None;
         self.armed_delete = None;
         action
@@ -369,7 +476,8 @@ impl Menu {
                 return;
             }
             let offset = row.focus_offset.min(row.sectors.len() - 1);
-            self.list_page = offset / SECTORS_PER_PAGE;
+            // The page holding the sector depends on how many rows the canvas has room for.
+            self.list_page = offset / self.layout(model).page_size.max(1);
             let layout = self.layout(model);
             self.focus = layout.widget_for_item(offset).unwrap_or(0);
             return;
@@ -385,11 +493,40 @@ impl Menu {
         )
     }
 
+    /// Up / Down. Disabled rows are passed over when an enabled one lies further that way; with
+    /// none, focus still steps onto them so that they can be read.
     fn move_vertical(&mut self, model: &MenuModel, dir: i64) {
+        self.step_vertical(model, dir);
+        let layout = self.layout(model);
+        let disabled_row = |w: &Widget| !w.enabled && w.role != Role::Back;
+        if !layout.widgets.get(self.focus).is_some_and(disabled_row) {
+            return;
+        }
+        let mut probe = self.clone();
+        // Back ends the rows in both directions, so it ends the search.
+        for _ in 0..layout.item_count + layout.widgets.len() {
+            probe.step_vertical(model, dir);
+            let layout = probe.layout(model);
+            match layout.widgets.get(probe.focus) {
+                Some(w) if disabled_row(w) => {}
+                Some(w) if w.role != Role::Back => {
+                    *self = probe;
+                    return;
+                }
+                _ => return,
+            }
+        }
+    }
+
+    fn step_vertical(&mut self, model: &MenuModel, dir: i64) {
         let layout = self.layout(model);
         let count = layout.focusable_count();
         if count == 0 {
             return;
+        }
+        // Focus parked on a minus / plus button counts as being on its row.
+        if let Role::Step(owner) = layout.widgets[self.focus].role {
+            self.focus = owner;
         }
         // Focus parked on a pointer-only paging button comes back to the last focusable widget.
         if self.focus >= count {
@@ -437,25 +574,56 @@ impl Menu {
     }
 
     fn lateral(&mut self, layout: &PageLayout, right: bool, model: &MenuModel) -> MenuAction {
-        let Some(widget) = layout.widgets.get(self.focus) else {
-            return MenuAction::None;
+        let index = match layout.widgets.get(self.focus).map(|w| w.role) {
+            Some(Role::Step(owner)) => owner,
+            Some(_) => self.focus,
+            None => return MenuAction::None,
         };
-        if widget.adjust {
-            return self.activate(layout, self.focus, model);
+        self.focus = index;
+        let widget = &layout.widgets[index];
+        if let Some((down, up)) = widget.sides {
+            return if right { up } else { down };
         }
-        if self.page == PageId::Library {
-            match (widget.role, right) {
-                (Role::Item(row), true) => {
-                    if layout.widgets.get(self.focus + 1).map(|w| w.role) == Some(Role::Delete(row))
-                    {
-                        self.focus += 1;
-                    }
-                }
-                (Role::Delete(_), false) => self.focus = self.focus.saturating_sub(1),
-                _ => {}
-            }
+        if widget.adjust {
+            return self.activate(layout, index, model);
+        }
+        if let Some(next) = neighbour(layout, index, right) {
+            self.focus = next;
+        } else {
+            self.turn_at_edge(model, layout, right);
         }
         MenuAction::None
+    }
+
+    /// Left / Right past the outer column shows the neighbouring list page, on the same row.
+    fn turn_at_edge(&mut self, model: &MenuModel, layout: &PageLayout, right: bool) {
+        let (Role::Item(abs) | Role::Delete(abs)) = layout.widgets[self.focus].role else {
+            return;
+        };
+        let target = if right {
+            (layout.list_page + 1 < layout.page_count).then(|| layout.list_page + 1)
+        } else {
+            layout.list_page.checked_sub(1)
+        };
+        let Some(list_page) = target else {
+            return;
+        };
+        let rows = layout.column_len.max(1);
+        let row = abs.saturating_sub(layout.list_page * layout.page_size) % rows;
+        self.list_page = list_page;
+        let moved = self.layout(model);
+        let range = moved.item_range();
+        if range.is_empty() {
+            return;
+        }
+        // Entering from the left lands in the first column, from the right in the last one.
+        let column_start = if right {
+            0
+        } else {
+            (range.len() - 1) / rows * rows
+        };
+        let item = (range.start + column_start + row).min(range.end - 1);
+        self.focus = moved.widget_for_item(item).unwrap_or(0);
     }
 
     fn jump(&mut self, model: &MenuModel, jump: Jump) {
@@ -488,11 +656,42 @@ impl Menu {
     }
 }
 
+/// The closest focusable widget beside `from`, on the same line.
+fn neighbour(layout: &PageLayout, from: usize, right: bool) -> Option<usize> {
+    let origin = layout.widgets.get(from)?.rect;
+    let centre = |r: super::widgets::UiRect| (r.x + r.w * 0.5, r.y + r.h * 0.5);
+    let (ox, oy) = centre(origin);
+    layout
+        .widgets
+        .iter()
+        .take(layout.focusable_count())
+        .enumerate()
+        .filter(|(i, w)| {
+            let r = w.rect;
+            let beside = if right {
+                r.x >= origin.x + origin.w
+            } else {
+                r.x + r.w <= origin.x
+            };
+            *i != from && beside && r.y < origin.y + origin.h && origin.y < r.y + r.h
+        })
+        .min_by(|(_, a), (_, b)| {
+            let distance = |r| {
+                let (x, y) = centre(r);
+                (x - ox).abs() + (y - oy).abs()
+            };
+            distance(a.rect).total_cmp(&distance(b.rect))
+        })
+        .map(|(i, _)| i)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::menu::canvas::MenuCanvas;
     use crate::menu::model::{LibraryEntry, SectorRow, WorldRow};
     use crate::menu::widgets::Label;
+    use crate::menu::widgets::SECTORS_PER_PAGE;
     use kinetix_core::i18n::Language;
 
     fn world(name: &str, unlocked: bool, sectors: usize, first: usize) -> WorldRow {
@@ -1521,5 +1720,101 @@ mod tests {
         menu.update(&up(), &m);
         assert_eq!(focused_role(&menu, &m), Role::Extra);
         assert_eq!(menu.list_page(), 0);
+    }
+
+    #[test]
+    fn a_cleared_daily_board_opens_its_page_from_home_instead_of_starting() {
+        use super::super::model::DailyInfo;
+        let mut model = MenuModel::empty();
+        let daily = |done_today| {
+            Some(DailyInfo {
+                name: "X".to_owned(),
+                done_today,
+                streak: 1,
+            })
+        };
+        let entry = |model: &MenuModel| {
+            page_layout(PageId::Home, model, 0)
+                .widgets
+                .iter()
+                .position(|w| w.activation == Activation::Emit(MenuAction::StartDaily))
+                .expect("daily entry")
+        };
+        let enter = MenuInput {
+            enter: true,
+            ..MenuInput::default()
+        };
+        for done in [false, true] {
+            model.daily = daily(done);
+            let mut menu = Menu::new();
+            menu.focus = entry(&model);
+            assert_eq!(menu.focused_starts_play(&model), !done);
+            let action = menu.update(&enter, &model);
+            if done {
+                assert_eq!(action, MenuAction::None);
+                assert_eq!(menu.page(), PageId::Daily);
+                // Its first button plays the board again.
+                assert_eq!(menu.update(&enter, &model), MenuAction::StartDaily);
+            } else {
+                assert_eq!(action, MenuAction::StartDaily);
+            }
+        }
+    }
+
+    #[test]
+    fn a_short_touch_window_pages_by_its_room_and_keeps_the_focused_sector() {
+        let mut m = model();
+        m.worlds[0].focus_offset = 13;
+        m.canvas = MenuCanvas::new(667.0, 331.0, true);
+        let mut menu = Menu::new();
+        menu.update(&enter(), &m);
+        menu.update(&enter(), &m);
+        let short = menu.layout(&m);
+        assert!(short.page_size < SECTORS_PER_PAGE);
+        assert_eq!(menu.list_page(), 13 / short.page_size);
+        assert_eq!(short.widgets[menu.focus()].role, Role::Item(13));
+
+        // Down walks every sector in order, page after page.
+        for item in 14..m.worlds[0].sectors.len() {
+            menu.update(&down(), &m);
+            assert_eq!(menu.layout(&m).widgets[menu.focus()].role, Role::Item(item));
+        }
+
+        // A taller window holds more per page: focus stays on its sector.
+        let last = m.worlds[0].sectors.len() - 1;
+        for canvas in [MenuCanvas::default(), MenuCanvas::new(320.0, 454.0, true)] {
+            m.canvas = canvas;
+            menu.update(&input(), &m);
+            let layout = menu.layout(&m);
+            assert_eq!(layout.widgets[menu.focus()].role, Role::Item(last));
+        }
+    }
+
+    #[test]
+    fn up_and_down_pass_over_disabled_rows_when_an_enabled_one_follows() {
+        let mut m = model();
+        // Sectors 2 to 11 are locked, across a page break; 12 and later are open.
+        for sector in &mut m.worlds[0].sectors[2..12] {
+            sector.unlocked = false;
+        }
+        let mut menu = Menu::new();
+        menu.update(&enter(), &m);
+        menu.update(&enter(), &m);
+        let role = |menu: &Menu, m: &MenuModel| menu.layout(m).widgets[menu.focus()].role;
+        menu.update(&down(), &m);
+        assert_eq!(role(&menu, &m), Role::Item(1));
+        menu.update(&down(), &m);
+        assert_eq!(role(&menu, &m), Role::Item(12));
+        assert_eq!(menu.list_page(), 1);
+        menu.update(&up(), &m);
+        assert_eq!(role(&menu, &m), Role::Item(1));
+        assert_eq!(menu.list_page(), 0);
+
+        // Nothing open further down: the locked rows are walked one by one as before.
+        for sector in &mut m.worlds[0].sectors[2..] {
+            sector.unlocked = false;
+        }
+        menu.update(&down(), &m);
+        assert_eq!(role(&menu, &m), Role::Item(2));
     }
 }

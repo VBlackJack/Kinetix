@@ -28,9 +28,13 @@ $ImportPrefix = "kinetix_"
 $ServePort = 8080
 $WasmSectionImport = 2
 $BuildPlaceholder = "__KINETIX_BUILD__"
-$BuildPlaceholderExpected = 5
+$BuildPlaceholderExpected = 6
+# Public address of the published page: link previews need absolute addresses.
+$SiteUrl = "https://vblackjack.github.io/Kinetix/"
+$SitePlaceholder = "__KINETIX_SITE__"
+$SitePlaceholderExpected = 3
 # Static files copied from web/ next to the generated ones.
-$StaticFiles = @("icon.svg", "manifest.webmanifest")
+$StaticFiles = @("icon.svg", "icon-180.png", "icon-512.png", "og.jpg", "manifest.webmanifest")
 # Optional images the game loads at run time: assets/art/*.png is published as dist/art/.
 $ArtSource = "assets/art"
 $ArtTarget = "art"
@@ -226,7 +230,7 @@ if (Test-Path -LiteralPath $ArtSource) {
     Write-Host "Copied $($ArtFiles.Count) image(s) into dist/$ArtTarget/"
 }
 
-# Cache busting: stamp the dist copy of index.html with the build id (source stays untouched).
+# Stamp the dist copy of index.html with the build id and the site address (source stays untouched).
 $Published = @("gl.js", "$AppPackage.wasm") + $StaticFiles | ForEach-Object { Join-Path $DistDir $_ }
 $BuildId = Get-BuildId -Paths (@($Published) + $ArtFiles)
 $HtmlText = [System.IO.File]::ReadAllText((Join-Path $PWD "web\index.html"))
@@ -234,7 +238,15 @@ $PlaceholderCount = ([regex]::Matches($HtmlText, [regex]::Escape($BuildPlacehold
 if ($PlaceholderCount -ne $BuildPlaceholderExpected) {
     throw "Expected $BuildPlaceholderExpected '$BuildPlaceholder' placeholders in web/index.html, found $PlaceholderCount"
 }
-[System.IO.File]::WriteAllText((Join-Path $DistDir "index.html"), $HtmlText.Replace($BuildPlaceholder, $BuildId), [System.Text.UTF8Encoding]::new($false))
+$SiteCount = ([regex]::Matches($HtmlText, [regex]::Escape($SitePlaceholder))).Count
+if ($SiteCount -ne $SitePlaceholderExpected) {
+    throw "Expected $SitePlaceholderExpected '$SitePlaceholder' placeholders in web/index.html, found $SiteCount"
+}
+$PublishedHtml = $HtmlText.Replace($BuildPlaceholder, $BuildId).Replace($SitePlaceholder, $SiteUrl)
+if ($PublishedHtml -match "__KINETIX_\w+__") {
+    throw "Unfilled placeholder '$($Matches[0])' in web/index.html"
+}
+[System.IO.File]::WriteAllText((Join-Path $DistDir "index.html"), $PublishedHtml, [System.Text.UTF8Encoding]::new($false))
 Write-Host "Cache-busting build id: $BuildId"
 
 Write-Host "[3/3] Web bundle ready in dist/" -ForegroundColor Green

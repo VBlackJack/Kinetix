@@ -14,69 +14,36 @@
  * limitations under the License.
  */
 
-//! The playfield: backdrop, arena frame, boss, hazards, bricks, paddle, balls and capsules.
+//! The playfield: arena frame, hazards, bricks, paddle, balls and capsules.
 
+use super::trail::{draw_trail, TrailLook};
 use super::{rgba, txt};
 use crate::tuning::*;
 use crate::vfx::{
-    draw_modern_capsule_brick, draw_powerup_capsule, draw_ribbon_trail, draw_rounded_rect,
-    Starfield, WarpGrid,
+    draw_modern_capsule_brick, draw_powerup_capsule, draw_ribbon_trail, draw_rounded_rect, WarpGrid,
 };
 use kinetix_core::config::{RenderStyle, ThemeDef};
 use kinetix_core::i18n::I18nCatalog;
 use kinetix_core::physics::{BrickKind, GameWorld, BUMPER_COLOR_IDX, REGEN_BRICK_COLOR_IDX};
 use macroquad::prelude::*;
 
-pub(crate) fn draw_backdrop(
-    world: &GameWorld,
-    theme: &ThemeDef,
-    neb_mat: &Material,
-    starfield: &Starfield,
-    view: Rect,
-    time: f32,
-) {
-    let w = world.config.arena.width;
-    let h = world.config.arena.height;
-    let top = rgba(theme.bg_top);
-    let bot = rgba(theme.bg_bottom);
-    let acc = rgba(theme.paddle_accent);
-
-    // GPU Procedural Nebula / Aurora Shader pass
-    neb_mat.set_uniform(
-        "u_params",
-        vec4(
-            time,
-            world.paddle_x / w,
-            0.0,
-            (world.combo as f32 / 12.0).min(1.0),
-        ),
-    );
-    neb_mat.set_uniform("u_col_top", vec4(top.r, top.g, top.b, 1.0));
-    neb_mat.set_uniform("u_col_bot", vec4(bot.r, bot.g, bot.b, 1.0));
-    neb_mat.set_uniform("u_col_acc", vec4(acc.r, acc.g, acc.b, 1.0));
-    neb_mat.set_uniform(
-        "u_rect",
-        vec4(view.x / w, view.y / h, view.w / w, view.h / h),
-    );
-
-    gl_use_material(neb_mat);
-    draw_rectangle(view.x, view.y, view.w, view.h, WHITE);
-    gl_use_default_material();
-
-    starfield.draw(world.paddle_x, w, view, time, acc);
-}
-
 pub(crate) fn draw_arena_background(
     world: &GameWorld,
     theme: &ThemeDef,
     warp_grid: &WarpGrid,
     chromatic_pulse: f32,
+    painted: bool,
 ) {
     let w = world.config.arena.width;
     let h = world.config.arena.height;
     let acc = rgba(theme.paddle_accent);
 
-    warp_grid.draw(rgba(theme.grid_color), acc);
+    let mut grid = rgba(theme.grid_color);
+    if painted {
+        // The grid stays for the ripples without fighting the painting.
+        grid.a *= ART_GRID_ALPHA_SCALE;
+    }
+    warp_grid.draw(grid, acc);
 
     if chromatic_pulse > 0.01 {
         let shift = chromatic_pulse * 6.0;
@@ -140,42 +107,7 @@ pub(crate) fn draw_arena_background(
     }
 }
 
-pub(crate) fn draw_boss_and_hazards(
-    world: &GameWorld,
-    theme: &ThemeDef,
-    i18n: &I18nCatalog,
-    font: &Font,
-) {
-    if let Some(boss) = &world.boss {
-        let base = rgba(theme.paddle_accent);
-        let col = Color::new(
-            (base.r + boss.hit_flash).min(1.0),
-            (base.g + boss.hit_flash).min(1.0),
-            (base.b + boss.hit_flash).min(1.0),
-            1.0,
-        );
-        draw_modern_capsule_brick(boss.x, boss.y, boss.w, boss.h, col, WHITE, 0.45);
-
-        let hp_ratio = boss.hp as f32 / boss.max_hp.max(1) as f32;
-        draw_rounded_rect(
-            boss.x,
-            boss.y - 20.0,
-            boss.w,
-            10.0,
-            5.0,
-            Color::from_rgba(30, 32, 48, 230),
-        );
-        draw_rounded_rect(boss.x, boss.y - 20.0, boss.w * hp_ratio, 10.0, 5.0, col);
-        txt(
-            font,
-            i18n.t("hud.boss"),
-            boss.x + 52.0,
-            boss.y + 42.0,
-            BOSS_LABEL_SIZE,
-            WHITE,
-        );
-    }
-
+pub(crate) fn draw_hazards(world: &GameWorld, theme: &ThemeDef) {
     let haz_col = rgba(theme.fireball_glow);
     for h in &world.hazards {
         draw_circle(
@@ -184,6 +116,8 @@ pub(crate) fn draw_boss_and_hazards(
             h.radius * 2.0,
             Color::new(haz_col.r, haz_col.g, haz_col.b, 0.35),
         );
+        // A dark ring keeps the shot apart from bright scenery.
+        draw_circle(h.x, h.y, h.radius * 1.5, HAZARD_RIM_COLOR);
         draw_circle(h.x, h.y, h.radius, haz_col);
         draw_circle(h.x, h.y, h.radius * 0.45, WHITE);
     }
@@ -266,6 +200,15 @@ pub(crate) fn draw_bricks(world: &GameWorld, theme: &ThemeDef, font: &Font, time
                 col
             };
             draw_rectangle(rx, ry, rw, rh, flat_col);
+            if brick_is_armoured(brick.kind) {
+                draw_rectangle(
+                    rx + rw * 0.25,
+                    ry + rh * 0.3,
+                    rw * 0.5,
+                    rh * 0.4,
+                    ARMOUR_INK,
+                );
+            }
             continue;
         }
 
@@ -376,6 +319,10 @@ pub(crate) fn draw_bricks(world: &GameWorld, theme: &ThemeDef, font: &Font, time
             draw_circle(rx + rw - 8.0, ry + rh - 8.0, 2.5, rivet_col);
         }
 
+        if brick_is_armoured(brick.kind) {
+            draw_armour(rx, ry, rw, rh, alpha_mul);
+        }
+
         match brick.kind {
             BrickKind::Explosive => {
                 let pulse = (time * 9.0).sin() * 0.5 + 0.5;
@@ -429,23 +376,53 @@ pub(crate) fn draw_bricks(world: &GameWorld, theme: &ThemeDef, font: &Font, time
                     draw_crack(rx, ry, rw, rh);
                 }
             }
-            BrickKind::Standard { hp, max_hp, .. } if max_hp > 1 => {
-                if hp > 1 {
-                    draw_rounded_rect(
-                        rx + 6.0,
-                        ry + 6.0,
-                        rw - 12.0,
-                        rh - 12.0,
-                        6.0,
-                        Color::new(1.0, 1.0, 1.0, 0.25),
-                    );
-                } else {
-                    draw_crack(rx, ry, rw, rh);
-                }
+            BrickKind::Standard { hp: 1, max_hp, .. } if max_hp > 1 => {
+                draw_crack(rx, ry, rw, rh);
             }
             _ => {}
         }
     }
+}
+
+/// True for a brick that survives the next hit.
+pub(crate) fn brick_is_armoured(kind: BrickKind) -> bool {
+    match kind {
+        BrickKind::Standard { hp, .. }
+        | BrickKind::Moving { hp, .. }
+        | BrickKind::Bumper { hp }
+        | BrickKind::Regenerating { hp } => hp > 1,
+        _ => false,
+    }
+}
+
+/// Marks an armoured brick by shape, readable on any palette: a bolted inner plate drawn with a
+/// dark and a light outline, and a dark notch cut into each end.
+fn draw_armour(x: f32, y: f32, w: f32, h: f32, alpha: f32) {
+    let ink = Color::new(ARMOUR_INK.r, ARMOUR_INK.g, ARMOUR_INK.b, alpha);
+    let light = Color::new(1.0, 1.0, 1.0, 0.85 * alpha);
+    let inset = (h * ARMOUR_INSET_RATIO).max(3.0);
+    let side = inset + ARMOUR_NOTCH;
+    let (px, py) = (x + side, y + inset);
+    let (pw, ph) = (w - 2.0 * side, h - 2.0 * inset);
+    if pw <= 0.0 || ph <= 0.0 {
+        return;
+    }
+    draw_rectangle_lines(px, py, pw, ph, 5.0, ink);
+    draw_rectangle_lines(px + 2.5, py + 2.5, pw - 5.0, ph - 5.0, 2.0, light);
+    let mid = y + h * 0.5;
+    let half = h * 0.3;
+    draw_triangle(
+        vec2(x, mid - half),
+        vec2(x + ARMOUR_NOTCH, mid),
+        vec2(x, mid + half),
+        ink,
+    );
+    draw_triangle(
+        vec2(x + w, mid - half),
+        vec2(x + w - ARMOUR_NOTCH, mid),
+        vec2(x + w, mid + half),
+        ink,
+    );
 }
 
 pub(crate) fn draw_crack(x: f32, y: f32, w: f32, h: f32) {
@@ -511,7 +488,12 @@ pub(crate) fn draw_paddle_and_lasers(world: &GameWorld, theme: &ThemeDef, time: 
     }
 }
 
-pub(crate) fn draw_balls(world: &GameWorld, theme: &ThemeDef, chromatic_pulse: f32) {
+pub(crate) fn draw_balls(
+    world: &GameWorld,
+    theme: &ThemeDef,
+    chromatic_pulse: f32,
+    trail: &TrailLook,
+) {
     for ball in &world.balls {
         let glow_col = if ball.fireball {
             rgba(theme.fireball_glow)
@@ -519,7 +501,12 @@ pub(crate) fn draw_balls(world: &GameWorld, theme: &ThemeDef, chromatic_pulse: f
             rgba(theme.ball_glow)
         };
 
-        draw_ribbon_trail(&ball.trail, ball.radius, glow_col);
+        // A burning ball keeps the trail of the theme, so that it stays recognisable.
+        if ball.fireball {
+            draw_ribbon_trail(&ball.trail, ball.radius, glow_col);
+        } else {
+            draw_trail(&ball.trail, ball.radius, glow_col, trail);
+        }
 
         if chromatic_pulse > 0.05 {
             let shift = chromatic_pulse * 6.0;
@@ -557,5 +544,23 @@ pub(crate) fn draw_capsules(world: &GameWorld, i18n: &I18nCatalog, font: &Font, 
     for cap in &world.capsules {
         let badge = i18n.t(cap.kind.badge_key());
         draw_powerup_capsule(cap.x, cap.y, cap.radius, cap.kind, badge, time, Some(font));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_bricks_that_survive_a_hit_wear_armour() {
+        let standard = |hp| BrickKind::Standard {
+            hp,
+            max_hp: 2,
+            color_idx: 0,
+        };
+        assert!(brick_is_armoured(standard(2)));
+        assert!(!brick_is_armoured(standard(1)));
+        assert!(brick_is_armoured(BrickKind::Bumper { hp: 2 }));
+        assert!(!brick_is_armoured(BrickKind::Explosive));
     }
 }

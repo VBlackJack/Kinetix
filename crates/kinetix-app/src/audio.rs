@@ -14,9 +14,10 @@
  * limitations under the License.
  */
 
-use kinetix_core::level_code::LevelCodeError;
+use kinetix_app::menu::VOLUME_MAX;
 #[cfg(target_arch = "wasm32")]
-use kinetix_core::level_code::LEVEL_CODE_MAX_LEN;
+use kinetix_app::shared_level::{MAX_FRAGMENT_LEN, MAX_IMPORT_LEN};
+use kinetix_core::level_code::LevelCodeError;
 #[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -25,6 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 extern "C" {
     fn kinetix_synth_sfx(kind: u32, param: u32);
     fn kinetix_set_music(enabled: u32, intensity: u32);
+    fn kinetix_set_volumes(sfx_percent: u32, music_percent: u32);
     fn kinetix_share_level(
         code_ptr: *const u8,
         code_len: u32,
@@ -35,6 +37,20 @@ extern "C" {
         close_ptr: *const u8,
         close_len: u32,
     );
+    fn kinetix_share_text(
+        text_ptr: *const u8,
+        text_len: u32,
+        msg_ptr: *const u8,
+        msg_len: u32,
+        copy_ptr: *const u8,
+        copy_len: u32,
+        close_ptr: *const u8,
+        close_len: u32,
+    ) -> u32;
+    fn kinetix_fragment_len() -> u32;
+    fn kinetix_fragment_read(buf_ptr: *mut u8, buf_cap: u32) -> i32;
+    fn kinetix_address_len() -> u32;
+    fn kinetix_address_read(buf_ptr: *mut u8, buf_cap: u32) -> i32;
     fn kinetix_request_import_level(
         msg_ptr: *const u8,
         msg_len: u32,
@@ -56,8 +72,13 @@ extern "C" {
 }
 
 pub struct SoundBank {
+    /// Sound effects off; the volume is kept for when they come back.
     pub muted: bool,
     pub music_enabled: bool,
+    /// Last audible level of the sound effects, in percent.
+    pub sfx_volume: u8,
+    /// Last audible level of the music, in percent.
+    pub music_volume: u8,
 }
 
 impl SoundBank {
@@ -65,6 +86,16 @@ impl SoundBank {
         Self {
             muted: false,
             music_enabled: true,
+            sfx_volume: VOLUME_MAX,
+            music_volume: VOLUME_MAX,
+        }
+    }
+
+    /// Hands the volume levels to the synthesiser (web; native builds have no sound).
+    pub fn apply_volumes(&self) {
+        #[cfg(target_arch = "wasm32")]
+        unsafe {
+            kinetix_set_volumes(u32::from(self.sfx_volume), u32::from(self.music_volume));
         }
     }
 
@@ -80,7 +111,7 @@ impl SoundBank {
 
     #[allow(unused_variables)]
     pub fn update_music(&self, boss_active: bool, combo: u32, in_menu: bool) {
-        let enabled = u32::from(self.music_enabled && !self.muted);
+        let enabled = u32::from(self.music_enabled);
         let intensity = if in_menu {
             0
         } else if boss_active {
@@ -157,6 +188,56 @@ pub fn share_level_code(code: &str, _message: &str, _copy_label: &str, _close_la
     macroquad::miniquad::window::clipboard_get().as_deref() == Some(code)
 }
 
+/// How a shared text left the game.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shared {
+    /// The share sheet of the system took it.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    Sheet,
+    /// It was copied to the clipboard.
+    Copied,
+    Failed,
+}
+
+/// Result code of the page: the share sheet was opened.
+#[cfg(target_arch = "wasm32")]
+const WEB_SHARED_SHEET: u32 = 1;
+/// Result code of the page: the text was copied and shown in the dialog.
+#[cfg(target_arch = "wasm32")]
+const WEB_SHARED_COPIED: u32 = 2;
+
+/// Shares a text (web: the share sheet when the browser has one, else clipboard and the DOM
+/// dialog; native: clipboard).
+#[cfg(target_arch = "wasm32")]
+pub fn share_text(text: &str, message: &str, copy_label: &str, close_label: &str) -> Shared {
+    let code = unsafe {
+        kinetix_share_text(
+            text.as_ptr(),
+            text.len() as u32,
+            message.as_ptr(),
+            message.len() as u32,
+            copy_label.as_ptr(),
+            copy_label.len() as u32,
+            close_label.as_ptr(),
+            close_label.len() as u32,
+        )
+    };
+    match code {
+        WEB_SHARED_SHEET => Shared::Sheet,
+        WEB_SHARED_COPIED => Shared::Copied,
+        _ => Shared::Failed,
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn share_text(text: &str, message: &str, copy_label: &str, close_label: &str) -> Shared {
+    if share_level_code(text, message, copy_label, close_label) {
+        Shared::Copied
+    } else {
+        Shared::Failed
+    }
+}
+
 /// Set by a native import request, consumed by the next poll.
 #[cfg(not(target_arch = "wasm32"))]
 static NATIVE_IMPORT_REQUESTED: AtomicBool = AtomicBool::new(false);
@@ -186,10 +267,53 @@ pub fn request_import_level_code(
     }
 }
 
+/// Takes the fragment of the page address, once per arrival; the page removes it from the
+/// address bar. An oversized one comes back as a string one byte over the limit, unread.
+#[cfg(target_arch = "wasm32")]
+pub fn take_fragment() -> Option<String> {
+    let len = unsafe { kinetix_fragment_len() } as usize;
+    if len == 0 {
+        return None;
+    }
+    let mut buf = vec![0u8; if len > MAX_FRAGMENT_LEN { 0 } else { len }];
+    let read = unsafe { kinetix_fragment_read(buf.as_mut_ptr(), buf.len() as u32) };
+    if len > MAX_FRAGMENT_LEN {
+        return Some("#".repeat(MAX_FRAGMENT_LEN + 1));
+    }
+    (read == len as i32).then(|| String::from_utf8_lossy(&buf).into_owned())
+}
+
+/// Native builds have no page address.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn take_fragment() -> Option<String> {
+    None
+}
+
+/// The address of the page without query and fragment, to build share links.
+#[cfg(target_arch = "wasm32")]
+pub fn page_address() -> Option<String> {
+    let len = unsafe { kinetix_address_len() } as usize;
+    if len == 0 || len > MAX_IMPORT_LEN {
+        return None;
+    }
+    let mut buf = vec![0u8; len];
+    let read = unsafe { kinetix_address_read(buf.as_mut_ptr(), buf.len() as u32) };
+    if read != len as i32 {
+        return None;
+    }
+    String::from_utf8(buf).ok()
+}
+
+/// Native builds share the level code itself.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn page_address() -> Option<String> {
+    None
+}
+
 /// Polls for the level code asked for: what the DOM modal submitted, or the clipboard.
 #[cfg(target_arch = "wasm32")]
 pub fn poll_imported_level_code() -> Option<Result<String, LevelCodeError>> {
-    let mut buf = vec![0u8; LEVEL_CODE_MAX_LEN];
+    let mut buf = vec![0u8; MAX_IMPORT_LEN];
     let len = unsafe { kinetix_poll_imported_level(buf.as_mut_ptr(), buf.len() as u32) };
     if len <= 0 {
         return None;
@@ -198,7 +322,7 @@ pub fn poll_imported_level_code() -> Option<Result<String, LevelCodeError>> {
     if len > buf.len() {
         return Some(Err(LevelCodeError::TooLong {
             len: buf.len() + 1,
-            max: LEVEL_CODE_MAX_LEN,
+            max: MAX_IMPORT_LEN,
         }));
     }
     buf.truncate(len);
@@ -222,6 +346,15 @@ fn imported_from_clipboard(text: Option<String>) -> Result<String, LevelCodeErro
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pasted_code_with_steel_is_imported() {
+        let pasted = imported_from_clipboard(Some("KTX1:1#1".to_owned())).expect("text");
+        assert_eq!(
+            kinetix_app::shared_level::code_from_input(&pasted).as_deref(),
+            Ok("KTX1:1#1")
+        );
+    }
 
     #[test]
     fn an_empty_clipboard_is_an_error_and_a_code_passes_through() {

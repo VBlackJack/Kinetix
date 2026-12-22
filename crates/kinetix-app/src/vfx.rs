@@ -438,9 +438,17 @@ impl Starfield {
     }
 
     /// Draws the stars that fall inside `view` (arena units), which may extend past the arena.
-    pub fn draw(&self, paddle_x: f32, arena_w: f32, view: Rect, time: f32, accent: Color) {
+    pub fn draw(
+        &self,
+        paddle_x: f32,
+        arena_w: f32,
+        view: Rect,
+        time: f32,
+        accent: Color,
+        stride: usize,
+    ) {
         let offset_x = (paddle_x - arena_w * 0.5) * -0.08;
-        for (i, &(bx, by, depth, size)) in self.stars.iter().enumerate() {
+        for (i, &(bx, by, depth, size)) in self.stars.iter().enumerate().step_by(stride.max(1)) {
             let x = self.origin_x + (bx - self.origin_x + offset_x * depth).rem_euclid(self.span_w);
             let y =
                 self.origin_y + (by - self.origin_y + time * 18.0 * depth).rem_euclid(self.span_h);

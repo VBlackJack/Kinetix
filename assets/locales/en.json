@@ -12,7 +12,22 @@
         "satisfaction": "SATISFACTION MODE",
         "editor": "EDITOR",
         "options": "OPTIONS",
-        "quit": "QUIT"
+        "quit": "QUIT",
+        "library": "MY LEVELS",
+        "daily": "DAILY BOARD",
+        "play": "PLAY",
+        "continue": "CONTINUE"
+      },
+      "daily": {
+        "play_today": "PLAY TODAY",
+        "done": "DONE - STREAK {count}",
+        "streak": "STREAK {count}"
+      },
+      "continue_line": "Sector {number} - {name}",
+      "progress": {
+        "next_trail": "NEXT TRAIL: {name} ({have}/{need} medals)",
+        "next_trail_name": "NEXT TRAIL: {name}",
+        "next_trail_count": "{have}/{need} medals"
       }
     },
     "common": {
@@ -42,18 +57,49 @@
         "language": "LANGUAGE",
         "renderer": "RENDERER",
         "sfx": "SOUND EFFECTS",
-        "music": "MUSIC"
+        "music": "MUSIC",
+        "reduce_motion": "REDUCED MOTION",
+        "trail": "BALL TRAIL"
       },
       "value": {
         "on": "ON",
-        "off": "OFF"
+        "off": "OFF",
+        "auto": "AUTO"
       },
       "button": {
-        "controls": "CONTROLS"
+        "controls": "CONTROLS",
+        "minus": "-",
+        "plus": "+"
       }
     },
     "controls": {
-      "title": "CONTROLS"
+      "title": "CONTROLS",
+      "group": {
+        "play": "PLAY",
+        "display": "SOUND AND DISPLAY",
+        "tools": "TOOLS"
+      },
+      "key": {
+        "space": "Space",
+        "left_click": "Left click",
+        "right_click": "Right click",
+        "shift": "Shift",
+        "esc": "Esc"
+      },
+      "action": {
+        "launch": "Launch, shoot",
+        "vortex": "Vortex (hold)",
+        "pause": "Pause",
+        "restart": "Restart",
+        "title_menu": "Title menu",
+        "sounds": "Sounds on or off",
+        "music": "Music on or off",
+        "theme": "Change the look",
+        "language": "Language EN/FR",
+        "motion": "Reduced motion",
+        "editor": "Level editor",
+        "next_sector": "Next sector"
+      }
     },
     "pause": {
       "title": "PAUSED",
@@ -88,6 +134,23 @@
         "full": "LIBRARY FULL",
         "deleted": "LEVEL DELETED"
       }
+    },
+    "shared": {
+      "paused": "Your current game is paused. Playing this level will end it.",
+      "title": "SOMEONE SHARED A LEVEL WITH YOU",
+      "bricks": "{count} BRICKS",
+      "level_name": "SHARED LEVEL",
+      "button": {
+        "play": "PLAY",
+        "save": "SAVE TO MY LEVELS",
+        "dismiss": "NOT NOW"
+      }
+    },
+    "touch_help": {
+      "move": "Slide your finger on the control strip to move the paddle",
+      "launch": "Tap LAUNCH to release the ball and to fire lasers",
+      "vortex": "Hold VORTEX to bend the path of the balls",
+      "pause": "Tap PAUSE to stop the game at any time"
     }
   },
   "campaigns": {
@@ -107,7 +170,6 @@
     "level": "SECTOR",
     "combo": "COMBO",
     "vortex": "VORTEX",
-    "boss": "OMEGA CORE",
     "theme": "RENDERER",
     "lang": "LANG",
     "fps": "FPS"
@@ -121,7 +183,8 @@
     "editor_hint": "[F4] Editor",
     "mute_hint": "[M] SFX  [B] Music",
     "pause_hint": "[P / ESC] Pause",
-    "restart_hint": "[R] Restart"
+    "restart_hint": "[R] Restart",
+    "motion_hint": "[F6] Reduced motion"
   },
   "dev": {
     "badge": "DEV",
@@ -156,7 +219,9 @@
     "exported": "LEVEL CODE COPIED TO CLIPBOARD / PROMPT!",
     "imported": "CUSTOM LEVEL LOADED FROM CODE!",
     "share_prompt": "Level code (copy to share):",
-    "paste_prompt": "Paste a level code (KTX1:...):",
+    "paste_prompt": "Paste a level code or a level link:",
+    "share_link_prompt": "Level link (copy to share):",
+    "exported_link": "LEVEL LINK COPIED",
     "export_failed": "COULD NOT COPY THE LEVEL CODE",
     "import_invalid": "INVALID LEVEL CODE",
     "import_too_long": "LEVEL CODE TOO LONG",
@@ -169,9 +234,11 @@
     "paused_sub": "Press P to resume, or TAB for Title Menu",
     "victory": "SECTOR CLEARED!",
     "victory_sub": "Click or press SPACE for next sector",
+    "victory_sub_daily": "Click or press SPACE to return to the daily board",
     "victory_sub_list": "Click or press SPACE to return to the list",
     "victory_sub_editor": "Click or press SPACE to return to the editor",
     "victory_sub_touch": "Tap for the next sector",
+    "victory_sub_daily_touch": "Tap the screen to return to the daily board",
     "victory_sub_list_touch": "Tap to return to the list",
     "victory_sub_editor_touch": "Tap to return to the editor",
     "game_over": "CRITICAL FAILURE - GAME OVER",
@@ -179,7 +246,23 @@
     "game_over_sub_touch": "Tap to reboot the sector",
     "restart_confirm": "PRESS R AGAIN TO RESTART",
     "sudden_death": "OVERDRIVE LIGHTNING ACTIVE",
-    "portal_warp": "PORTAL WARP!"
+    "portal_warp": "PORTAL WARP!",
+    "victory_sub_keys": "Press SPACE for the next sector",
+    "victory_sub_daily_keys": "Press SPACE to return to the daily board",
+    "victory_sub_list_keys": "Press SPACE to return to the list",
+    "victory_sub_editor_keys": "Press SPACE to return to the editor",
+    "game_over_sub_keys": "Press SPACE or R to reboot the sector (TAB for Menu)",
+    "result": {
+      "time": "TIME",
+      "best_time": "BEST TIME",
+      "points": "POINTS",
+      "streak": "STREAK",
+      "lives_lost": "LIVES LOST",
+      "new_record": "NEW RECORD!",
+      "medal_new": "NEW!",
+      "medal_owned": "EARNED",
+      "medal_missing": "MISSING"
+    }
   },
   "powerups": {
     "fireball": "FIREBALL (Pierces & Burns)",
@@ -233,6 +316,85 @@
     "modal_copy": "COPY CODE",
     "modal_import": "IMPORT",
     "modal_cancel": "CLOSE",
-    "modal_placeholder": "KTX1:..."
+    "modal_placeholder": "KTX1:...",
+    "launch_hint": "Tap LAUNCH to release the ball. Hold VORTEX to pull it.",
+    "laser_hint": "Tap FIRE to shoot. Hold VORTEX to pull the ball.",
+    "rotate_hint": "Turn your phone sideways for a bigger board"
+  },
+  "medals": {
+    "title": "MEDALS",
+    "total": "MEDALS {won}/{total}",
+    "new": "NEW MEDAL!",
+    "cleared": {
+      "name": "CLEARED",
+      "desc": "Clear the sector"
+    },
+    "flawless": {
+      "name": "FLAWLESS",
+      "desc": "Clear it without losing a ball"
+    },
+    "fast": {
+      "name": "FAST",
+      "desc": "Clear it within the target time"
+    }
+  },
+  "daily": {
+    "title": "DAILY BOARD",
+    "share_prompt": "Your result (copy to share):",
+    "play": "PLAY TODAY'S BOARD",
+    "done": "DAILY BOARD CLEARED",
+    "streak": "STREAK: {count}",
+    "best_streak": "BEST STREAK: {count}",
+    "best_time": "BEST TIME: {time}"
+  },
+  "achievements": {
+    "title": "ACHIEVEMENTS",
+    "first_boss": {
+      "name": "GIANT SLAYER",
+      "desc": "Beat your first boss"
+    },
+    "flawless": {
+      "name": "UNTOUCHABLE",
+      "desc": "Earn 25 flawless medals"
+    },
+    "fast": {
+      "name": "QUICKSILVER",
+      "desc": "Earn 50 fast medals"
+    },
+    "world_cleared": {
+      "name": "WORLD TOUR",
+      "desc": "Clear every sector of one world"
+    },
+    "boss_master": {
+      "name": "BOSS MASTER",
+      "desc": "Earn all three medals on a boss sector"
+    },
+    "streak": {
+      "name": "REGULAR",
+      "desc": "Reach a 7-day streak on the daily board"
+    }
+  },
+  "trails": {
+    "title": "BALL TRAILS",
+    "locked": "{count} MEDALS TO UNLOCK",
+    "classic": "CLASSIC",
+    "ember": "EMBER",
+    "frost": "FROST",
+    "toxic": "TOXIC",
+    "comet": "COMET",
+    "plasma": "PLASMA",
+    "nova": "NOVA",
+    "prism": "PRISM"
+  },
+  "announce": {
+    "achievement": "ACHIEVEMENT: {name}",
+    "trail": "NEW TRAIL: {name}"
+  },
+  "share": {
+    "copy_button": "COPY",
+    "button": "SHARE",
+    "copied": "COPIED TO CLIPBOARD",
+    "link_button": "COPY LINK",
+    "daily": "KINETIX - Daily board {date}\nSector: {sector}\nTime: {time}\nMedals: {medals}\nStreak: {streak}"
   }
 }

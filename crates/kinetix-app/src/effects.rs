@@ -62,6 +62,8 @@ struct FloatingPopup {
     text: String,
     life: f32,
     color: Color,
+    /// A message to the player, as opposed to points rising from the board.
+    toast: bool,
 }
 
 /// Everything on screen that fades on its own, and the motion that goes with it.
@@ -216,13 +218,16 @@ impl Effects {
                             color: base_col,
                         });
                     }
-                    self.popups.push(FloatingPopup {
-                        x: x + BRICK_POPUP_DX,
-                        y,
-                        text: format_score_popup(points, multiplier),
-                        life: BRICK_POPUP_LIFE,
-                        color: base_col,
-                    });
+                    if let Some(text) = brick_popup_text(points, multiplier) {
+                        self.popups.push(FloatingPopup {
+                            toast: false,
+                            x: x + BRICK_POPUP_DX,
+                            y,
+                            text,
+                            life: BRICK_POPUP_LIFE,
+                            color: base_col,
+                        });
+                    }
                 }
             }
             GameEvent::Explosion { x, y, radius } => {
@@ -297,6 +302,7 @@ impl Effects {
                     color: rgba(ctx.theme.paddle_accent),
                 });
                 self.popups.push(FloatingPopup {
+                    toast: false,
                     x: to.0 + PORTAL_POPUP_DX,
                     y: to.1 + PORTAL_POPUP_DY,
                     text: ctx.i18n.t("status.portal_warp").to_string(),
@@ -367,6 +373,7 @@ impl Effects {
                 });
                 let label = ctx.i18n.t(kind.i18n_key()).to_string();
                 self.popups.push(FloatingPopup {
+                    toast: false,
                     x: (x + POWERUP_POPUP_DX).clamp(POPUP_MIN_X, POPUP_MAX_X),
                     y: y + POWERUP_POPUP_DY,
                     text: label,
@@ -490,6 +497,7 @@ impl Effects {
     /// Shows a toast for `life` seconds.
     pub(crate) fn push_timed_toast(&mut self, text: &str, color: [u8; 4], life: f32) {
         self.popups.push(FloatingPopup {
+            toast: true,
             x: POPUP_X,
             y: POPUP_Y,
             text: text.to_string(),
@@ -543,10 +551,25 @@ impl Effects {
     pub(crate) fn draw_popups(&self, font: &Font) {
         draw_popups(&self.popups, font);
     }
+
+    /// Messages to the player with their colour, faded as they end.
+    pub(crate) fn toasts(&self) -> impl Iterator<Item = (&str, Color)> {
+        self.popups.iter().filter(|pop| pop.toast).map(|pop| {
+            let mut color = pop.color;
+            color.a = (pop.life / POPUP_FADE_REF_SEC).clamp(0.0, 1.0);
+            (pop.text.as_str(), color)
+        })
+    }
 }
 
 fn rand_in(range: (f32, f32)) -> f32 {
     rand::gen_range(range.0, range.1)
+}
+
+/// Score popup of a destroyed brick; a brick destroyed for no points (a sudden death strike)
+/// shows none.
+fn brick_popup_text(points: u64, multiplier: u32) -> Option<String> {
+    (points > 0).then(|| format_score_popup(points, multiplier))
 }
 
 /// Text of a brick score popup: the points, plus the combo multiplier when it exceeds 1.
@@ -634,6 +657,12 @@ fn draw_popups(popups: &[FloatingPopup], font: &Font) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_brick_worth_nothing_shows_no_popup() {
+        assert_eq!(brick_popup_text(0, 4), None);
+        assert!(brick_popup_text(100, 1).is_some());
+    }
 
     #[test]
     fn per_frame_effect_caps_leave_normal_play_untouched() {

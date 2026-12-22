@@ -19,18 +19,27 @@
 //! The application fills a [`MenuModel`] and a [`MenuInput`] each frame, calls
 //! [`Menu::update`], performs the returned [`MenuAction`], then calls [`draw_menu`].
 
+mod canvas;
 mod model;
+mod pages;
 mod render;
+mod shapes;
 mod state;
 mod widgets;
 
-pub use model::{LibraryEntry, LibraryId, MenuAction, MenuInput, MenuModel, SectorRow, WorldRow};
-pub use render::draw_menu;
+pub use canvas::{CanvasProfile, MenuCanvas};
+pub use model::{
+    AchievementRow, ContinueInfo, DailyInfo, LibraryEntry, LibraryId, MenuAction, MenuInput,
+    MenuModel, NextTrail, ProgressCard, SectorExtra, SectorRow, TrailInfo, WorldExtra, WorldRow,
+    VOLUME_MAX, VOLUME_STEP,
+};
+pub use render::{draw_menu, ellipsized, FocusAnim, MenuBackdrop, MenuFrame};
 pub use state::Menu;
 pub use widgets::{
-    fit_to_sizes, page_layout, Activation, Align, Label, PageId, PageLayout, PageStep, Role,
-    TextItem, Tone, UiRect, Widget, CONFIRM_DELETE_KEY, CONTROLS_KEYS, LEVEL_CHEAT_ENABLED,
-    MENU_FONT_SIZES, SIZE_HOME_TITLE,
+    fit_to_sizes, page_layout, Activation, Align, ChapterCard, Content, Decor, Label, MedalKind,
+    PageId, PageLayout, PageStep, Role, SectorCard, TextItem, Tone, UiRect, Widget,
+    CONFIRM_DELETE_KEY, CONTROLS_KEYS, LEVEL_CHEAT_ENABLED, MENU_FONT_SIZES, SIZE_HOME_TITLE,
+    TOUCH_HELP_KEYS,
 };
 
 #[cfg(test)]

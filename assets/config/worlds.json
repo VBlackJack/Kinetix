@@ -1,0 +1,14 @@
+{
+  "title_background": "title.png",
+  "title_dim": 0.35,
+  "worlds": [
+    { "world": 1, "renderer": "cyber_neon", "background": "world1.png", "boss": "warden", "boss_image": "boss1.png", "dim": 0.22 },
+    { "world": 2, "renderer": "hologram_matrix", "background": "world2.png", "boss": "lattice", "boss_image": "boss2.png", "dim": 0.25 },
+    { "world": 3, "renderer": "industrial_forge", "background": "world3.png", "boss": "anvil", "boss_image": "boss3.png", "dim": 0.28 },
+    { "world": 4, "renderer": "arctic_cryo", "background": "world4.png", "boss": "glacier", "boss_image": "boss4.png", "dim": 0.38 },
+    { "world": 5, "renderer": "solar_magma", "background": "world5.png", "boss": "titan", "boss_image": "boss5.png", "dim": 0.30 },
+    { "world": 6, "renderer": "crystal_prism", "background": "world6.png", "boss": "prism", "boss_image": "boss6.png", "dim": 0.30 },
+    { "world": 7, "renderer": "synth_sunset", "background": "world7.png", "boss": "horizon", "boss_image": "boss7.png", "dim": 0.25 },
+    { "world": 8, "renderer": "retro_arcade", "background": "world8.png", "boss": "invader", "boss_image": "boss8.png", "dim": 0.20 }
+  ]
+}

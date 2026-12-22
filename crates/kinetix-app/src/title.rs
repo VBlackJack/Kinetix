@@ -17,13 +17,19 @@
 //! Title screen: world / sector selection logic, keyboard input and drawing.
 
 use crate::tuning::*;
+use crate::AppScreen;
+use kinetix_app::daily::{self, DailyState};
 use kinetix_app::library::{Library, MAX_LIBRARY_LEVELS};
+use kinetix_app::menu::TrailInfo;
 use kinetix_app::menu::{
-    LibraryEntry as MenuLibraryEntry, LibraryId, Menu, MenuInput, MenuModel, PageId, SectorRow,
-    WorldRow,
+    ContinueInfo, DailyInfo, LibraryEntry as MenuLibraryEntry, LibraryId, Menu, MenuInput,
+    MenuModel, NextTrail, PageId, ProgressCard, SectorExtra, SectorRow, WorldExtra, WorldRow,
 };
-use kinetix_core::config::LevelDef;
+use kinetix_app::records::Records;
+use kinetix_app::trails::TrailCatalog;
+use kinetix_core::config::{LevelDef, ThemeDef};
 use kinetix_core::i18n::{I18nCatalog, Language};
+use kinetix_core::physics::SessionStatus;
 use macroquad::input::{Touch, TouchPhase};
 use macroquad::prelude::*;
 
@@ -196,7 +202,206 @@ pub(crate) fn build_menu_model(source: &MenuModelSource) -> MenuModel {
         sfx_on: source.sfx_on,
         music_on: source.music_on,
         high_score: source.high_score,
+        ..MenuModel::empty()
     }
+}
+
+/// What the menu shows beyond the campaign rows and the settings.
+pub(crate) struct MenuDetails<'a> {
+    pub(crate) i18n: &'a I18nCatalog,
+    pub(crate) levels: &'a [LevelDef],
+    pub(crate) worlds: &'a [(usize, usize)],
+    pub(crate) max_unlocked: usize,
+    /// Renderers, in world order.
+    pub(crate) themes: &'a [ThemeDef],
+    pub(crate) records: &'a Records,
+}
+
+/// The sector the primary Home button starts: the furthest unlocked one.
+pub(crate) fn continue_sector(max_unlocked: usize, level_count: usize) -> usize {
+    max_unlocked.min(level_count.saturating_sub(1))
+}
+
+/// Name of a sector without the boss marker of the level pack.
+pub(crate) fn short_name(level: &LevelDef) -> String {
+    let name = level.name.as_str();
+    let end = name.find(BOSS_MARKER_OPEN).filter(|_| level.boss);
+    name[..end.unwrap_or(name.len())].to_owned()
+}
+
+/// What the primary Home button says it will open: sector `target`, taken up again when
+/// `resumes_live_run` is set.
+pub(crate) fn continue_info(
+    i18n: &I18nCatalog,
+    levels: &[LevelDef],
+    target: usize,
+    resumes_live_run: bool,
+    fresh: bool,
+) -> Option<ContinueInfo> {
+    levels.get(target).map(|level| ContinueInfo {
+        label: i18n
+            .t("menu.home.continue_line")
+            .replace("{number}", &level.id.to_string())
+            .replace("{name}", &short_name(level)),
+        resumes_live_run,
+        fresh,
+    })
+}
+
+/// The trail option of the settings.
+pub(crate) fn trail_info(
+    i18n: &I18nCatalog,
+    catalog: &TrailCatalog,
+    total: u32,
+    current: &str,
+) -> TrailInfo {
+    TrailInfo {
+        name: i18n.t(current).to_owned(),
+        has_other: catalog.unlocked(total).len() > 1,
+    }
+}
+
+/// Name shown on the page offering a received level.
+pub(crate) fn shared_name(i18n: &I18nCatalog, bricks: usize) -> String {
+    i18n.t("menu.shared.bricks")
+        .replace("{count}", &bricks.to_string())
+}
+
+/// What the Home entry and the page of the daily board show.
+pub(crate) struct DailyView {
+    pub(crate) info: DailyInfo,
+    /// Board, streak and best time of today.
+    pub(crate) summary: String,
+    pub(crate) shareable: bool,
+}
+
+/// The latest daily result worth sharing: today's, or yesterday's for a run that was finished
+/// around midnight.
+pub(crate) fn shareable_day(daily: &DailyState, today: u32) -> Option<u32> {
+    daily
+        .last_cleared_day()
+        .filter(|&day| day.saturating_add(1) >= today && day <= today)
+}
+
+/// Describes today's board from the stored daily results.
+pub(crate) fn daily_view(
+    i18n: &I18nCatalog,
+    levels: &[LevelDef],
+    daily: &DailyState,
+    today: u32,
+) -> DailyView {
+    let name = levels
+        .get(daily::sector_for_day(today, levels))
+        .map(short_name)
+        .unwrap_or_default();
+    let done_today = daily.results(today).is_some();
+    let streak = daily.current_streak(today);
+    let mut parts = vec![
+        name.clone(),
+        i18n.t("daily.streak")
+            .replace("{count}", &streak.to_string()),
+    ];
+    if let Some(time) = daily.results(today).and_then(|r| r.best_time()) {
+        parts.push(
+            i18n.t("daily.best_time")
+                .replace("{time}", &daily::format_time(time)),
+        );
+    } else if daily.best_streak() > 0 {
+        parts.push(
+            i18n.t("daily.best_streak")
+                .replace("{count}", &daily.best_streak().to_string()),
+        );
+    }
+    DailyView {
+        info: DailyInfo {
+            name,
+            done_today,
+            streak,
+        },
+        summary: parts.join(DAILY_SUMMARY_SEPARATOR),
+        shareable: shareable_day(daily, today).is_some(),
+    }
+}
+
+/// The text shared for the daily result of `day`.
+pub(crate) fn daily_share_text(
+    i18n: &I18nCatalog,
+    levels: &[LevelDef],
+    daily: &DailyState,
+    day: u32,
+) -> String {
+    let level = levels.get(daily::sector_for_day(day, levels));
+    let results = daily.results(day);
+    daily::share_text(
+        i18n.t("share.daily"),
+        &daily::ShareData {
+            day,
+            sector_name: &level.map(short_name).unwrap_or_default(),
+            time_sec: results.and_then(|r| r.best_time()),
+            medals: daily.medals(day),
+            streak: daily.current_streak(day),
+        },
+    )
+}
+
+/// Adds the continue target, the medals and the best times to a model made by
+/// `build_menu_model`.
+pub(crate) fn add_menu_details(model: &mut MenuModel, details: &MenuDetails) {
+    let &MenuDetails {
+        i18n,
+        levels,
+        worlds,
+        max_unlocked,
+        themes,
+        records,
+    } = details;
+    let target = continue_sector(max_unlocked, levels.len());
+    model.continue_target = continue_info(i18n, levels, target, false, max_unlocked == 0);
+    let mut progress = ProgressCard::default();
+    for (index, level) in levels.iter().enumerate() {
+        let medals = records.medals(index, max_unlocked);
+        progress.cleared += u32::from(medals.cleared);
+        progress.flawless += u32::from(medals.flawless);
+        progress.fast += u32::from(medals.fast);
+        model.sector_extras.insert(
+            index,
+            SectorExtra {
+                number: level.id,
+                name: short_name(level),
+                boss: level.boss,
+                medals,
+                best_time: records.sector(index).and_then(|r| r.best_time()),
+            },
+        );
+    }
+    progress.medals_available = records.totals(0..levels.len(), max_unlocked).available;
+    let won = progress.medals_won();
+    progress.next_trail = TrailCatalog::builtin()
+        .next_unlock(won)
+        .map(|trail| NextTrail {
+            name: i18n.t(&trail.name_key).to_owned(),
+            have: won,
+            need: trail.required_medals,
+        });
+    model.progress = progress;
+    model.world_extras = worlds
+        .iter()
+        .enumerate()
+        .map(|(pos, &(world_id, first))| {
+            let end = worlds
+                .get(pos + 1)
+                .map_or(levels.len(), |&(_, next_first)| next_first);
+            let total = records.totals(first..end, max_unlocked);
+            WorldExtra {
+                title: i18n.t(&format!("campaigns.c{world_id}")).to_owned(),
+                medals_won: total.won,
+                medals_available: total.available,
+                band: themes
+                    .get(pos % themes.len().max(1))
+                    .map_or([0; 4], |theme| theme.border_color),
+            }
+        })
+        .collect();
 }
 
 /// Shows `target` with Back leading to Home (see `Menu::open_page`); `pointer` is where the
@@ -225,6 +430,16 @@ pub(crate) struct MenuModelKey {
     pub(crate) editor_available: bool,
 }
 
+/// Whether the menu model may be shown this frame. A running board shows no page: pause, the end
+/// screens and the title all do, or lead to one.
+pub(crate) fn menu_model_needed(screen: AppScreen, status: SessionStatus) -> bool {
+    match screen {
+        AppScreen::Editor => false,
+        AppScreen::TitleMenu => true,
+        AppScreen::InGame => status != SessionStatus::Playing,
+    }
+}
+
 /// The last built menu model and the key it was built for.
 pub(crate) struct MenuModelCache {
     key: Option<MenuModelKey>,
@@ -250,6 +465,16 @@ impl MenuModelCache {
             self.key = Some(key);
         }
         &self.model
+    }
+
+    /// Forces a rebuild on the next `get`: something outside the key changed.
+    pub(crate) fn invalidate(&mut self) {
+        self.key = None;
+    }
+
+    /// The cached model, for the values that change without a rebuild.
+    pub(crate) fn current_mut(&mut self) -> &mut MenuModel {
+        &mut self.model
     }
 
     /// The last model returned by `get` (empty before the first call).
@@ -340,19 +565,19 @@ pub(crate) fn wheel_paging(wheel_y: f32) -> (bool, bool) {
     (wheel_y > 0.0, wheel_y < 0.0)
 }
 
-/// Builds the menu input of the frame: keyboard edges plus the pointer, in arena coordinates.
+/// Builds the menu input of the frame: keyboard edges plus the pointer, in canvas coordinates.
 /// The mouse wheel counts as Page Up / Page Down. Enter and Escape are dropped when developer
 /// sector entry consumed them this frame.
 pub(crate) fn read_menu_input(
     pointer: PointerFrame,
     wheel_step: f32,
-    to_arena: impl Fn(f32, f32) -> (f32, f32),
+    to_canvas: impl Fn(f32, f32) -> (f32, f32),
     dev_enter_consumed: bool,
     dev_esc_consumed: bool,
 ) -> MenuInput {
     let (wheel_up, wheel_down) = wheel_paging(wheel_step);
     let input = MenuInput {
-        pointer: pointer.position.map(|(x, y)| to_arena(x, y)),
+        pointer: pointer.position.map(|(x, y)| to_canvas(x, y)),
         pointer_pressed: pointer.pressed,
         pointer_released: pointer.released,
         up: is_key_pressed(KeyCode::Up),
@@ -385,8 +610,20 @@ pub(crate) fn without_dev_keys(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_running_board_needs_no_menu_model() {
+        use kinetix_core::physics::SessionStatus::*;
+        assert!(!menu_model_needed(AppScreen::InGame, Playing));
+        assert!(!menu_model_needed(AppScreen::Editor, Paused));
+        for status in [Paused, Victory, GameOver] {
+            assert!(menu_model_needed(AppScreen::InGame, status));
+        }
+        assert!(menu_model_needed(AppScreen::TitleMenu, Playing));
+    }
     use crate::tests::catalogs;
     use crate::RAW_LEVELS;
+    use crate::RAW_THEMES;
     use kinetix_core::config::LevelPack;
 
     fn level(id: usize, world: usize) -> LevelDef {
@@ -608,6 +845,44 @@ mod tests {
         assert_eq!(model.library.len(), 1);
         assert_eq!(model.library[0].id, LibraryId::from(id));
         assert_eq!(model.library[0].name, "MINE");
+    }
+
+    #[test]
+    fn menu_details_name_the_continue_sector_and_strip_the_boss_marker() {
+        let pack: LevelPack = serde_json::from_str(RAW_LEVELS).expect("levels");
+        let themes: kinetix_core::config::ThemeRegistry =
+            serde_json::from_str(RAW_THEMES).expect("themes");
+        let worlds = build_worlds(&pack.levels);
+        let [(_, en), _] = catalogs();
+        let mut model = MenuModel::empty();
+        let boss = pack.levels.iter().position(|l| l.boss).expect("a boss");
+        add_menu_details(
+            &mut model,
+            &MenuDetails {
+                i18n: &en,
+                levels: &pack.levels,
+                worlds: &worlds,
+                max_unlocked: boss,
+                themes: &themes.themes,
+                records: &Records::default(),
+            },
+        );
+        let target = model.continue_target.expect("continue");
+        assert!(!target.fresh);
+        assert!(!target.label.contains('['), "{}", target.label);
+        assert!(model
+            .sector_extras
+            .values()
+            .all(|sector| !sector.name.contains('[')));
+        assert!(model.sector_extras[&boss].boss);
+        assert_eq!(model.progress.cleared as usize, boss);
+        assert_eq!(
+            model.progress.medals_available as usize,
+            3 * pack.levels.len()
+        );
+        assert_eq!(model.world_extras.len(), worlds.len());
+        assert!(!model.world_extras[0].title.contains('('));
+        assert_eq!(continue_sector(usize::MAX, 4), 3);
     }
 
     #[test]

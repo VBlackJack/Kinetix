@@ -154,6 +154,9 @@ fn centre_inside_boss_damages_once() {
         max_hp: 18,
         fire_timer: 100.0,
         hit_flash: 0.0,
+        presence: 1.0,
+        telegraph: 0.0,
+        motion: BossMotion::default(),
     });
     step(&mut w, CONTACT_SUBSTEPS * 2);
     let boss = w.boss.as_ref().expect("boss alive");
@@ -202,6 +205,9 @@ fn boss_at(x: f32, vx: f32) -> BossEntity {
         max_hp: BOSS_TEST_HP,
         fire_timer: 1000.0,
         hit_flash: 0.0,
+        presence: 1.0,
+        telegraph: 0.0,
+        motion: BossMotion::default(),
     }
 }
 
@@ -364,6 +370,7 @@ fn boss_hazard_shrinks_paddle_without_score_or_toast() {
     let score = w.score;
     w.hazards.push(HazardProjectile {
         x: w.paddle_x,
+        vx: 0.0,
         y: w.config.arena.paddle_y,
         vy: 0.0,
         radius: HAZARD_RADIUS,
@@ -497,6 +504,9 @@ fn boss_kill_points_use_the_configured_multiplier() {
         max_hp: 1,
         fire_timer: 1000.0,
         hit_flash: 0.0,
+        presence: 1.0,
+        telegraph: 0.0,
+        motion: BossMotion::default(),
     });
     w.balls[0].x = bx + 50.0;
     w.balls[0].y = by + 40.0 + w.balls[0].radius - 1.0;
@@ -1252,4 +1262,147 @@ fn level_time_stands_still_while_every_ball_is_held() {
     w.launch_or_fire(&mut events);
     w.update(BOSS_PIN_DT, &mut events);
     assert_eq!(w.level_elapsed, BOSS_PIN_DT);
+}
+
+#[test]
+fn a_stalled_ball_is_nudged_without_changing_speed() {
+    let mut w = empty_world(960.0, 600.0, 0.6, -0.8);
+    let period = w.config.gameplay.ball_trap_nudge_sec;
+    let speed = w.balls[0].speed;
+    for _ in 0..2 {
+        let before = (w.balls[0].vx, w.balls[0].vy);
+        w.balls[0].stall_timer = period;
+        step(&mut w, 1);
+        let ball = &w.balls[0];
+        assert_ne!((ball.vx, ball.vy), before);
+        assert!((ball.vx.hypot(ball.vy) - 1.0).abs() < EPS);
+        assert!(ball.vy.abs() >= MIN_VERTICAL_RATIO);
+        assert_eq!(ball.speed, speed);
+        assert_eq!(ball.stall_timer, 0.0);
+    }
+}
+
+#[test]
+fn paddle_contact_and_damage_restart_the_stall_clock() {
+    let mut w = empty_world(960.0, 0.0, 0.0, 1.0);
+    w.balls[0].x = w.paddle_x;
+    w.balls[0].y = w.config.arena.paddle_y - w.config.paddle.height * 0.5 - 5.0;
+    w.balls[0].stall_timer = 5.0;
+    step(&mut w, 1);
+    assert_eq!(w.balls[0].stall_timer, 0.0);
+
+    let mut w = empty_world(950.0, 400.0 - 9.0 + 2.0, 0.0, 1.0);
+    w.bricks.push(brick(900.0, 400.0, standard(2, 2, 4)));
+    w.balls[0].stall_timer = 5.0;
+    step(&mut w, 1);
+    assert_eq!(w.balls[0].stall_timer, 0.0);
+}
+
+#[test]
+fn a_laser_does_not_jump_over_a_mini_brick_on_a_slow_frame() {
+    let mut w = empty_world(400.0, 800.0, 0.0, -1.0);
+    w.bricks.push(Brick::new(
+        900.0,
+        400.0,
+        100.0,
+        FINE_MIN_BRICK_SIZE,
+        0.0,
+        standard(1, 1, 0),
+        0.0,
+    ));
+    w.lasers.push(LaserBolt {
+        x: 950.0,
+        y: 400.0 + FINE_MIN_BRICK_SIZE + LASER_HEIGHT + 1.0,
+    });
+    w.update(MAX_FRAME_DT, &mut Vec::new());
+    assert!(w.bricks.is_empty());
+}
+
+/// Ball heading up and left at `degrees` from the vertical.
+fn ball_at_angle(degrees: f32) -> Ball {
+    let mut ball = world().balls[0].clone();
+    let angle = degrees.to_radians();
+    ball.vx = -angle.sin();
+    ball.vy = -angle.cos();
+    ball
+}
+
+/// Nudges once and returns the new angle from the vertical, checking what must not change.
+fn nudged_angle(ball: &mut Ball) -> f32 {
+    let speed = ball.speed;
+    ball.nudge_away_from_vertical(world().config.gameplay.ball_trap_nudge_deg.to_radians());
+    assert!(ball.vx < 0.0 && ball.vy < 0.0, "still up and left");
+    assert!((ball.vx.hypot(ball.vy) - 1.0).abs() < EPS);
+    assert!(ball.vy.abs() >= MIN_VERTICAL_RATIO);
+    assert_eq!(ball.speed, speed);
+    ball.vx.abs().atan2(ball.vy.abs()).to_degrees()
+}
+
+#[test]
+fn a_nudge_turns_a_near_vertical_ball_away_from_the_vertical() {
+    let mut ball = ball_at_angle(2.5);
+    let step = world().config.gameplay.ball_trap_nudge_deg;
+    assert!((nudged_angle(&mut ball) - (2.5 + step)).abs() < EPS);
+}
+
+#[test]
+fn a_nudge_brings_a_flat_ball_back_to_a_steep_angle() {
+    let flat = MIN_VERTICAL_RATIO.acos().to_degrees();
+    let mut ball = ball_at_angle(flat);
+    assert!(nudged_angle(&mut ball) < 30.0);
+}
+
+#[test]
+fn a_nudge_at_the_widest_angle_wraps_to_a_steep_one() {
+    let mut ball = ball_at_angle(NUDGE_MAX_ANGLE_DEG);
+    let after = nudged_angle(&mut ball);
+    assert!(after > NUDGE_STEEP_ANGLE_DEG && after < 30.0, "{after}");
+}
+
+#[test]
+fn successive_nudges_keep_reaching_new_angles() {
+    let mut ball = ball_at_angle(2.5);
+    let angles: Vec<f32> = (0..40).map(|_| nudged_angle(&mut ball)).collect();
+    for (i, angle) in angles.iter().enumerate() {
+        assert!(
+            angles[i + 1..]
+                .iter()
+                .all(|other| (other - angle).abs() > 0.1),
+            "{angle} comes back: {angles:?}"
+        );
+    }
+}
+
+/// Signed horizontal angle, in degrees, of a ball 2.5 degrees left of the vertical after one
+/// stalled `update` on a board loaded with `rules`.
+fn angle_after_stall(rules: PackRules) -> f32 {
+    let mut w = world();
+    w.load_pack_level(0, &levels(), rules);
+    w.bricks.truncate(1);
+    w.boss = None;
+    let angle = 2.5f32.to_radians();
+    let ball = &mut w.balls[0];
+    ball.stuck_offset = None;
+    ball.x = 960.0;
+    ball.y = 700.0;
+    ball.vx = -angle.sin();
+    ball.vy = -angle.cos();
+    ball.stall_timer = w.config.gameplay.ball_trap_nudge_sec;
+    w.update(TINY_DT, &mut Vec::new());
+    w.balls[0].vx.asin().to_degrees()
+}
+
+#[test]
+fn update_nudges_toward_the_vertical_with_sudden_death() {
+    let step = world().config.gameplay.ball_trap_nudge_deg;
+    for rules in [PackRules::CAMPAIGN, PackRules::non_campaign(true)] {
+        assert!((angle_after_stall(rules) - (step - 2.5)).abs() < 0.01);
+    }
+}
+
+#[test]
+fn update_nudges_away_from_the_vertical_without_sudden_death() {
+    let step = world().config.gameplay.ball_trap_nudge_deg;
+    let angle = angle_after_stall(PackRules::non_campaign(false));
+    assert!((angle + 2.5 + step).abs() < 0.01, "{angle}");
 }

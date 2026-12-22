@@ -16,12 +16,16 @@
 
 //! Level editor input: brush selection, board commands, level codes and painting.
 
-use crate::audio::{poll_imported_level_code, request_import_level_code, share_level_code};
+use crate::audio::{
+    page_address, poll_imported_level_code, request_import_level_code, share_level_code,
+};
 use crate::effects::Effects;
 use crate::input::PaintGate;
 use crate::render::MALUS_COLOR;
 use crate::session::save_board_to_library;
 use kinetix_app::library::{read_stored_library, save_library, Library};
+use kinetix_app::share_link;
+use kinetix_app::shared_level::code_from_input;
 use kinetix_core::config::ThemeDef;
 use kinetix_core::i18n::I18nCatalog;
 use kinetix_core::physics::{
@@ -108,14 +112,30 @@ pub(crate) fn handle_editor_input(ctx: EditorContext, pointer: (f32, f32)) {
     }
     if is_key_pressed(KeyCode::X) {
         let code = world.export_level_code();
+        // The web build hands over a link to this page, native builds the code itself.
+        let link = page_address().map(|address| share_link::build(&address, &code));
+        let (text, prompt, copy, done) = match &link {
+            Some(link) => (
+                link.as_str(),
+                "editor.share_link_prompt",
+                "share.link_button",
+                "editor.exported_link",
+            ),
+            None => (
+                code.as_str(),
+                "editor.share_prompt",
+                "touch.modal_copy",
+                "editor.exported",
+            ),
+        };
         let shared = share_level_code(
-            &code,
-            i18n.t("editor.share_prompt"),
-            i18n.t("touch.modal_copy"),
+            text,
+            i18n.t(prompt),
+            i18n.t(copy),
             i18n.t("touch.modal_cancel"),
         );
         let (key, color) = if shared {
-            ("editor.exported", theme.text_accent)
+            (done, theme.text_accent)
         } else {
             ("editor.export_failed", MALUS_COLOR)
         };
@@ -141,7 +161,7 @@ pub(crate) fn handle_editor_input(ctx: EditorContext, pointer: (f32, f32)) {
         );
     }
     if let Some(imported) = poll_imported_level_code() {
-        match imported {
+        match imported.and_then(|text| code_from_input(&text)) {
             Ok(code) => match world.import_level_code(&code) {
                 Ok(()) => effects.push_toast(i18n.t("editor.imported"), theme.text_accent),
                 Err(err) => effects.push_error(i18n, &err),

@@ -24,10 +24,18 @@
   <meta property="og:type" content="website">
   <meta property="og:title" content="KINETIX">
   <meta property="og:description" content="A neon brick breaker with power-ups, bosses and a chapter campaign, playable in the browser.">
-  <meta name="twitter:card" content="summary">
+  <meta property="og:url" content="__KINETIX_SITE__">
+  <meta property="og:image" content="__KINETIX_SITE__og.jpg">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="A glowing ball shattering a ring of crystal bricks around a neon portal">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="__KINETIX_SITE__og.jpg">
+  <meta name="twitter:image:alt" content="A glowing ball shattering a ring of crystal bricks around a neon portal">
   <meta name="twitter:title" content="KINETIX">
   <meta name="twitter:description" content="A neon brick breaker with power-ups, bosses and a chapter campaign, playable in the browser.">
   <link rel="icon" type="image/svg+xml" href="icon.svg?v=__KINETIX_BUILD__">
+  <link rel="apple-touch-icon" sizes="180x180" href="icon-180.png?v=__KINETIX_BUILD__">
   <link rel="manifest" href="manifest.webmanifest?v=__KINETIX_BUILD__">
   <style>
     html, body {
@@ -255,6 +263,7 @@
       const errorEl = document.getElementById("kinetix-boot-error");
       const retry = document.getElementById("kinetix-boot-retry");
       let finished = false;
+      let shown = 0;
 
       document.documentElement.lang = preferredLangFr() ? "fr" : "en";
       track.setAttribute("aria-label", texts.loading);
@@ -262,9 +271,11 @@
       retry.textContent = texts.retry;
       retry.addEventListener("click", () => window.location.reload());
 
-      // ratio is null when the download size is unknown.
+      // ratio is null when the download size is unknown. A retried download starts again from
+      // nothing: the bar holds where it was until the new attempt passes that point.
       function progress(ratio) {
         const known = ratio !== null;
+        if (known) ratio = shown = Math.max(shown, ratio);
         track.classList.toggle("indeterminate", !known);
         fill.style.width = known ? Math.round(ratio * 100) + "%" : "";
         if (known) track.setAttribute("aria-valuenow", String(Math.round(ratio * 100)));
@@ -317,6 +328,13 @@
     const modalClose = document.getElementById("kinetix-modal-close");
     let modalMode = null;
     let pendingImportedCode = null;
+    // Fragment of the address not yet handed to the game (a share link).
+    let pendingFragment = null;
+    function captureFragment() {
+      if (window.location.hash.length > 1) pendingFragment = window.location.hash;
+    }
+    captureFragment();
+    window.addEventListener("hashchange", captureFragment);
     // Only default to touch on pure coarse-pointer devices (never on touchscreen laptops/desktops with a mouse).
     let touchDeviceDetected = Boolean(
       window.matchMedia &&
@@ -361,10 +379,21 @@
       });
     }
 
+    // The dialog field holds one line: the text to copy is kept aside with its line breaks.
+    const LINE_BREAK_SHOWN = " | ";
+    let modalShareText = "";
+
+    function copyText(text) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).catch(() => {});
+      }
+    }
+
     function openModal(mode, message, value, placeholder, okLabel, closeLabel) {
       modalMode = mode;
       modalMsg.textContent = message;
-      modalInput.value = value || "";
+      modalShareText = mode === "share" ? value || "" : "";
+      modalInput.value = (value || "").split("\n").join(LINE_BREAK_SHOWN);
       modalInput.placeholder = placeholder || "";
       modalInput.readOnly = mode === "share";
       modalOk.textContent = okLabel;
@@ -389,9 +418,7 @@
     });
     modalOk.addEventListener("click", () => {
       if (modalMode === "share") {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          navigator.clipboard.writeText(modalInput.value).catch(() => {});
-        }
+        copyText(modalShareText);
         closeModal();
       } else if (modalMode === "import") {
         const trimmed = modalInput.value.trim();
@@ -470,16 +497,21 @@
       }
     });
 
-    function playSweep(type, fStart, fEnd, duration, gainVal, delay) {
+    // Channel levels from 0 to 1, set by the game.
+    let sfxLevel = 1;
+    let musicLevel = 1;
+
+    function playSweep(type, fStart, fEnd, duration, gainVal, delay, level = sfxLevel) {
+      const peak = gainVal * level;
       const ctx = ensureAudio();
-      if (!ctx) return;
+      if (!ctx || peak <= 0) return;
       const now = ctx.currentTime + (delay || 0);
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
       osc.type = type;
       osc.frequency.setValueAtTime(fStart, now);
       osc.frequency.exponentialRampToValueAtTime(Math.max(20, fEnd), now + duration);
-      gain.gain.setValueAtTime(gainVal, now);
+      gain.gain.setValueAtTime(peak, now);
       gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
       osc.connect(gain);
       gain.connect(ctx.destination);
@@ -507,10 +539,11 @@
       musicStep++;
       const tempoMult = musicIntensity === 3 ? 1.25 : 1.0;
       const fBass = bassNotes[idx] * tempoMult;
-      playSweep("sawtooth", fBass, fBass * 0.98, 0.14, musicIntensity === 0 ? 0.04 : 0.07);
+      const bassGain = musicIntensity === 0 ? 0.04 : 0.07;
+      playSweep("sawtooth", fBass, fBass * 0.98, 0.14, bassGain, 0, musicLevel);
       if (musicIntensity >= 2 && (musicStep % 2 === 0)) {
         const fLead = leadNotes[idx] * (musicIntensity === 3 ? 1.5 : 1.0);
-        playSweep("triangle", fLead, fLead * 1.01, 0.11, 0.05);
+        playSweep("triangle", fLead, fLead * 1.01, 0.11, 0.05, 0, musicLevel);
       }
     }, 180);
 
@@ -577,6 +610,11 @@
         importObject.env.kinetix_set_music = function (enabled, intensity) {
           musicEnabled = enabled;
           musicIntensity = intensity;
+        };
+        importObject.env.kinetix_set_volumes = function (sfxPercent, musicPercent) {
+          const level = (percent) => Math.min(100, percent >>> 0) / 100;
+          sfxLevel = level(sfxPercent);
+          musicLevel = level(musicPercent);
         };
         importObject.env.kinetix_save_state = function (hs, unlocked, theme, langFr) {
           try {
@@ -667,11 +705,72 @@
             const message = readUtf8(msgPtr, msgLen);
             const copyLabel = readUtf8(copyPtr, copyLen);
             const closeLabel = readUtf8(closePtr, closeLen);
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-              navigator.clipboard.writeText(code).catch(() => {});
-            }
+            copyText(code);
             openModal("share", message, code, "", copyLabel, closeLabel);
           } catch (_) {}
+        };
+        // Returns 1 when the share sheet of the browser took the text, 2 when it was copied and
+        // shown in the dialog, 0 on failure.
+        importObject.env.kinetix_share_text = function (
+          textPtr, textLen, msgPtr, msgLen, copyPtr, copyLen, closePtr, closeLen
+        ) {
+          try {
+            const text = readUtf8(textPtr, textLen);
+            const message = readUtf8(msgPtr, msgLen);
+            const copyLabel = readUtf8(copyPtr, copyLen);
+            const closeLabel = readUtf8(closePtr, closeLen);
+            const showInDialog = () => {
+              copyText(text);
+              openModal("share", message, text, "", copyLabel, closeLabel);
+            };
+            // The share sheet of a desktop browser may show nothing at all: touch devices only.
+            if (navigator.share && touchDeviceDetected) {
+              navigator.share({ text }).catch((error) => {
+                // Closing the share sheet is a choice, anything else falls back to the dialog.
+                if (!error || error.name !== "AbortError") showInDialog();
+              });
+              return 1;
+            }
+            showInDialog();
+            return 2;
+          } catch (_) {
+            return 0;
+          }
+        };
+        // The fragment of a share link and the address of the page, read in two steps: length,
+        // then bytes. Reading the fragment consumes it and removes it from the address bar.
+        const writeBytes = (bytes, bufPtr, bufCap) => {
+          if (bytes.length > bufCap) return -1;
+          new Uint8Array(wasm_memory.buffer, bufPtr, bytes.length).set(bytes);
+          return bytes.length;
+        };
+        const pageAddress = () => window.location.href.split("#")[0].split("?")[0];
+        importObject.env.kinetix_fragment_len = function () {
+          try {
+            return pendingFragment ? new TextEncoder().encode(pendingFragment).length : 0;
+          } catch (_) {
+            return 0;
+          }
+        };
+        importObject.env.kinetix_fragment_read = function (bufPtr, bufCap) {
+          try {
+            const bytes = new TextEncoder().encode(pendingFragment || "");
+            pendingFragment = null;
+            history.replaceState(history.state, "", window.location.pathname + window.location.search);
+            return writeBytes(bytes, bufPtr, bufCap);
+          } catch (_) {
+            return -1;
+          }
+        };
+        importObject.env.kinetix_address_len = function () {
+          return new TextEncoder().encode(pageAddress()).length;
+        };
+        importObject.env.kinetix_address_read = function (bufPtr, bufCap) {
+          try {
+            return writeBytes(new TextEncoder().encode(pageAddress()), bufPtr, bufCap);
+          } catch (_) {
+            return -1;
+          }
         };
         importObject.env.kinetix_request_import_level = function (
           msgPtr, msgLen, phPtr, phLen, importPtr, importLen, closePtr, closeLen
@@ -961,17 +1060,47 @@
       return new Response(body, { headers: { "Content-Type": "application/wasm" } });
     }
 
-    // Same steps as gl.js load(), which only logs its failures and reports no progress.
-    async function startGame(url) {
+    // Retries of a download that failed for a passing reason: a network or a server error.
+    const WASM_RETRIES = 2;
+    // Wait before the first retry; each further retry waits this much longer.
+    const WASM_RETRY_DELAY_MS = 500;
+
+    // One attempt at downloading and compiling the game. A refusal of the server (4xx) or a
+    // broken module is permanent: another try would end the same way.
+    async function downloadModule(url) {
       const response = await fetch(url);
-      if (!response.ok) throw new Error("HTTP " + response.status + " for " + url);
+      if (!response.ok) {
+        const error = new Error("HTTP " + response.status + " for " + url);
+        error.permanent = response.status < 500;
+        throw error;
+      }
+      const tracked = trackProgress(response);
+      return typeof WebAssembly.compileStreaming === "function" &&
+        /^application\/wasm/.test(tracked.headers.get("Content-Type") || "")
+        ? WebAssembly.compileStreaming(tracked)
+        : WebAssembly.compile(await tracked.arrayBuffer());
+    }
+
+    async function downloadModuleWithRetries(url) {
+      for (let retry = 1; ; retry++) {
+        try {
+          return await downloadModule(url);
+        } catch (error) {
+          if (retry > WASM_RETRIES || error.permanent || error instanceof WebAssembly.CompileError) {
+            throw error;
+          }
+          console.warn(error);
+          await new Promise((done) => setTimeout(done, WASM_RETRY_DELAY_MS * retry));
+        }
+      }
+    }
+
+    // Same steps as gl.js load(), which only logs its failures and reports no progress. The
+    // plugins are registered once, after the download has succeeded.
+    async function startGame(url) {
+      const module = await downloadModuleWithRetries(url);
       register_plugins(plugins);
       watchFirstDraw(importObject.env);
-      const tracked = trackProgress(response);
-      const module = typeof WebAssembly.compileStreaming === "function" &&
-        /^application\/wasm/.test(tracked.headers.get("Content-Type") || "")
-        ? await WebAssembly.compileStreaming(tracked)
-        : await WebAssembly.compile(await tracked.arrayBuffer());
       add_missing_functions_stabs(module);
       const instance = await WebAssembly.instantiate(module, importObject);
       wasm_memory = instance.exports.memory;

@@ -19,7 +19,7 @@
 // Exit code 0 when the game loads, renders, starts and keeps the page contracts, 1 otherwise.
 
 import { spawn, spawnSync } from "node:child_process";
-import { createReadStream, existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { extname, join, normalize, resolve, sep } from "node:path";
@@ -54,6 +54,18 @@ const PIXEL_DIFF_THRESHOLD = 48;
 const SAMPLE_STEP = 4;
 const MISSING_IMPORT = /^(No \S+ function in gl\.js|Missed function:)/;
 // Raises a page error before the game has started, as a browser extension script can.
+// The page retries a failed download for about 1.5 s; the rest is room for a slow machine.
+const LOAD_ERROR_TIMEOUT_MS = 15000;
+const WASM_ATTEMPTS = 3;
+// Chrome reports each failed request; these scenarios cause them on purpose.
+const EXPECTED_LOAD_ERROR = /^(log: Failed to load resource|console: (TypeError|Error: HTTP))/;
+// Counts the plugin registrations: a retried download must not register a plugin twice.
+const COUNT_REGISTRATIONS = `document.addEventListener("load", (e) => {
+  if (!e.target.src || !e.target.src.includes("gl.js")) return;
+  const register = window.register_plugins;
+  window.smokeRegistrations = 0;
+  window.register_plugins = (plugins) => { window.smokeRegistrations++; register(plugins); };
+}, true)`;
 const EARLY_PAGE_ERROR = `document.addEventListener("load", (e) => {
   if (e.target.src && e.target.src.includes("gl.js")) window.dispatchEvent(new ErrorEvent("error"));
 }, true)`;
@@ -121,10 +133,26 @@ function serve(root) {
       response.writeHead(404).end();
       return;
     }
+    let fault = null;
+    if (extname(file) === ".wasm") fault = server.wasmFault?.(++server.wasmRequests) ?? null;
+    if (fault === "drop") {
+      request.socket.destroy();
+      return;
+    }
+    if (fault === "missing") {
+      response.writeHead(404).end();
+      return;
+    }
     response.writeHead(200, {
       "Content-Type": MIME[extname(file)] ?? "application/octet-stream",
       "Content-Length": statSync(file).size
     });
+    if (fault === "cut") {
+      // Half of the announced length, then the connection is gone.
+      const body = readFileSync(file);
+      response.write(body.subarray(0, body.length >> 1), () => response.socket?.destroy());
+      return;
+    }
     createReadStream(file).pipe(response);
   });
   return new Promise((done) => server.listen(0, "127.0.0.1", () => done(server)));
@@ -320,14 +348,14 @@ async function screenshotUntil(page, label, accept) {
 }
 
 // Loads the game in a fresh document and waits for the loading screen to leave.
-async function loadGame(page, origin) {
+async function loadGame(page, origin, expected = null) {
   // The mark tells the previous document, still showing a running game, from the new one.
   await page.evaluate("window.smokePreviousDocument = true");
   await page.send("Page.navigate", { url: `${origin}/` });
   const deadline = Date.now() + BOOT_TIMEOUT_MS;
   while (Date.now() < deadline) {
     // Stop at once on an error: the loading screen then never leaves.
-    if (page.problems.length > 0) break;
+    if (page.problems.some((p) => !expected?.test(p))) break;
     const booted = await page.evaluate("(() => { const b = document.getElementById('kinetix-boot');"
       + " return !window.smokePreviousDocument && !!b && b.hidden; })()");
     if (booted) return;
@@ -427,6 +455,40 @@ const PAGE_CONTRACTS = `(async () => {
   delete document.hidden;
 
   for (const kind of [9, 10, 11]) env.kinetix_synth_sfx(kind, 0);
+
+  env.kinetix_set_volumes(50, 200);
+  check(sfxLevel === 0.5 && musicLevel === 1, "the volumes are not applied as percentages");
+  env.kinetix_set_volumes(100, 100);
+
+  // All synchronous: the running game consumes a pending fragment on its next frame.
+  const fragment = "#level=abc";
+  history.replaceState(history.state, "", fragment);
+  captureFragment();
+  check(env.kinetix_fragment_len() === fragment.length, "the fragment is not offered to the game");
+  check(env.kinetix_fragment_read(0, 0) === -1, "a fragment larger than the buffer is not refused");
+  check(env.kinetix_fragment_len() === 0, "the fragment is offered twice");
+  check(window.location.hash === "", "a fragment that was read stays in the address bar");
+
+  const address = window.location.href.split("#")[0].split("?")[0];
+  check(env.kinetix_address_len() === new TextEncoder().encode(address).length, "wrong page address length");
+  check(env.kinetix_address_read(0, 0) === -1, "an address larger than the buffer is not refused");
+
+  openModal("share", "message", "first\\nsecond", "", "copy", "close");
+  check(input.value === "first | second", "a shared text does not fit the one line field");
+  check(modalShareText === "first\\nsecond", "a shared text loses its line breaks");
+  closeModal();
+  Object.defineProperty(navigator, "share", { configurable: true, value: undefined });
+  check(env.kinetix_share_text(0, 0, 0, 0, 0, 0, 0, 0) === 2, "share without a share sheet does not copy");
+  check(document.getElementById("kinetix-modal-input").readOnly, "the shared text dialog did not open");
+  closeModal();
+  // A share sheet is offered on touch devices only.
+  let sheets = 0;
+  Object.defineProperty(navigator, "share", { configurable: true, value: () => { sheets++; return Promise.resolve(); } });
+  const code = env.kinetix_share_text(0, 0, 0, 0, 0, 0, 0, 0);
+  const touch = env.kinetix_is_touch_device() === 1;
+  check(code === (touch ? 1 : 2) && sheets === (touch ? 1 : 0), "wrong way of sharing for this device");
+  closeModal();
+  delete navigator.share;
   return { broken, notes };
 })()`;
 
@@ -464,6 +526,48 @@ async function runProfile(page, origin, profile) {
 }
 
 // A page error before the first draw must not leave the loading screen over a running game.
+// The server cuts, drops or refuses the game download; see `serve`.
+async function runDownloadFaults(page, server, origin) {
+  await page.send("Network.enable");
+  await page.send("Network.setCacheDisabled", { cacheDisabled: true });
+  const script = await page.send("Page.addScriptToEvaluateOnNewDocument", { source: COUNT_REGISTRATIONS });
+
+  await stage("download cut once", async () => {
+    server.wasmRequests = 0;
+    server.wasmFault = (request) => (request === 1 ? "cut" : null);
+    await loadGame(page, origin, EXPECTED_LOAD_ERROR);
+    const registrations = await page.evaluate("window.smokeRegistrations");
+    if (server.wasmRequests < 2) throw new Error("the download was not retried");
+    if (registrations !== 1) throw new Error(`plugins registered ${registrations} times`);
+  });
+  for (const [fault, attempts] of [["drop", WASM_ATTEMPTS], ["missing", 1]]) {
+    await stage(`download always ${fault}`, async () => {
+      server.wasmRequests = 0;
+      server.wasmFault = () => fault;
+      await page.evaluate("window.smokePreviousDocument = true");
+      await page.send("Page.navigate", { url: `${origin}/` });
+      const deadline = Date.now() + LOAD_ERROR_TIMEOUT_MS;
+      const shown = "!window.smokePreviousDocument"
+        + " && document.getElementById('kinetix-boot-error')?.hidden === false";
+      while (!(await page.evaluate(shown))) {
+        if (Date.now() > deadline) throw new Error("no error screen");
+        await sleep(POLL_MS);
+      }
+      // Chrome may resend a dropped request by itself, but never an answered one.
+      const count = server.wasmRequests;
+      if (fault === "missing" ? count !== attempts : count < attempts) {
+        throw new Error(`${count} requests for the game, expected ${attempts}`);
+      }
+    });
+  }
+
+  server.wasmFault = null;
+  await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier: script.identifier });
+  await page.send("Network.setCacheDisabled", { cacheDisabled: false });
+  page.problems.splice(0, page.problems.length, ...page.problems.filter((p) => !EXPECTED_LOAD_ERROR.test(p)));
+  if (page.problems.length > 0) throw new Error("download faults: page errors");
+}
+
 async function runEarlyError(page, origin) {
   await stage("early page error", async () => {
     await page.send("Page.addScriptToEvaluateOnNewDocument", { source: EARLY_PAGE_ERROR });
@@ -545,6 +649,7 @@ async function main() {
         await runProfile(page, origin, profile);
         if (page.problems.length > 0) throw new Error(`${profile.name}: page errors`);
       }
+      await runDownloadFaults(page, server, origin);
       await runEarlyError(page, origin);
     };
     try {

@@ -19,10 +19,11 @@
 use crate::audio::{set_document_lang, SoundBank};
 use crate::effects::Effects;
 use crate::input::NativeGrabState;
+use crate::profile::Profile;
 use crate::render::MALUS_COLOR;
 use crate::session::{resume_play_from_title, SaveTracker, Session};
 use crate::tuning::LEVEL_CHEAT_ENABLED;
-use crate::{editor_would_end_run, persist_audio_settings, toggle_editor, AppScreen};
+use crate::{editor_key_refused, persist_audio_settings, toggle_editor, AppScreen};
 use kinetix_app::menu::Menu;
 use kinetix_app::play_source::PlaySource;
 use kinetix_core::config::LevelDef;
@@ -38,6 +39,7 @@ pub(crate) struct Hotkeys<'a> {
     pub(crate) levels: &'a [LevelDef],
     pub(crate) theme_idx: &'a mut usize,
     pub(crate) theme_count: usize,
+    pub(crate) profile: &'a mut Profile,
     pub(crate) lang: &'a mut Language,
     /// Catalog of the language in use when the frame began.
     pub(crate) i18n: &'a I18nCatalog,
@@ -50,6 +52,8 @@ pub(crate) struct Hotkeys<'a> {
     pub(crate) touch_override_active: &'a mut bool,
     pub(crate) arena_pointer: Option<(f32, f32)>,
     pub(crate) now_sec: f64,
+    /// The offer page of a shared level is up and a board waits to be given back.
+    pub(crate) offer_gives_back: bool,
 }
 
 /// Applies the global hotkeys pressed this frame.
@@ -61,6 +65,7 @@ pub(crate) fn handle_global_hotkeys(keys: Hotkeys) {
         levels,
         theme_idx,
         theme_count,
+        profile,
         lang,
         i18n,
         menu,
@@ -72,16 +77,31 @@ pub(crate) fn handle_global_hotkeys(keys: Hotkeys) {
         touch_override_active,
         arena_pointer,
         now_sec,
+        offer_gives_back,
     } = keys;
 
     if is_key_pressed(KeyCode::F1) {
-        *theme_idx = (*theme_idx + 1) % theme_count;
-        save_tracker.persist(world, *theme_idx, *lang == Language::Fr, now_sec);
+        profile.cycle_renderer(theme_idx, theme_count);
+        profile.save_choices(
+            save_tracker,
+            sfx,
+            world,
+            *theme_idx,
+            *lang == Language::Fr,
+            now_sec,
+        );
     }
     if is_key_pressed(KeyCode::F2) {
         *lang = lang.next();
         set_document_lang(*lang == Language::Fr);
-        save_tracker.persist(world, *theme_idx, *lang == Language::Fr, now_sec);
+        profile.save_choices(
+            save_tracker,
+            sfx,
+            world,
+            *theme_idx,
+            *lang == Language::Fr,
+            now_sec,
+        );
     }
     if LEVEL_CHEAT_ENABLED && is_key_pressed(KeyCode::F3) {
         let next_lvl = (world.current_level_idx + 1) % levels.len();
@@ -90,7 +110,7 @@ pub(crate) fn handle_global_hotkeys(keys: Hotkeys) {
         *screen = AppScreen::InGame;
     }
     if is_key_pressed(KeyCode::F4) {
-        if editor_would_end_run(*screen, session.source, world.status) {
+        if editor_key_refused(*screen, session.source, world.status, offer_gives_back) {
             effects.push_toast(i18n.t("editor.run_in_progress"), MALUS_COLOR);
         } else if let Some(err) = toggle_editor(screen, session, world) {
             effects.push_error(i18n, &err);
@@ -98,7 +118,14 @@ pub(crate) fn handle_global_hotkeys(keys: Hotkeys) {
     }
     if is_key_pressed(KeyCode::Tab) {
         if menu.renderer_dirty() {
-            save_tracker.persist(world, *theme_idx, *lang == Language::Fr, now_sec);
+            profile.save_choices(
+                save_tracker,
+                sfx,
+                world,
+                *theme_idx,
+                *lang == Language::Fr,
+                now_sec,
+            );
         }
         *screen = match *screen {
             AppScreen::TitleMenu => AppScreen::InGame,
